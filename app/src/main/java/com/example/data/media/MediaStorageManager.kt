@@ -30,6 +30,9 @@ class MediaStorageManager(private val context: Context) {
     private val memoriesDir: File
         get() = File(context.filesDir, "memories").apply { if (!exists()) mkdirs() }
 
+    private val videosDir: File
+        get() = File(context.filesDir, "videos").apply { if (!exists()) mkdirs() }
+
     private val stickersDir: File
         get() = File(context.filesDir, "stickers").apply { if (!exists()) mkdirs() }
 
@@ -39,6 +42,11 @@ class MediaStorageManager(private val context: Context) {
     fun createCaptureOutputFile(prefix: String = "orig"): File {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         return File(memoriesDir, "${prefix}_${stamp}_${UUID.randomUUID().toString().take(6)}.jpg")
+    }
+
+    fun createVideoOutputFile(prefix: String = "cinema"): File {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        return File(videosDir, "${prefix}_${stamp}_${UUID.randomUUID().toString().take(6)}.mp4")
     }
 
     suspend fun importCustomStickerFromUri(uri: Uri): File? = withContext(Dispatchers.IO) {
@@ -657,7 +665,10 @@ class MediaStorageManager(private val context: Context) {
         return try {
             val source = File(path)
             if (!source.exists()) return null
-            val target = if (source.parentFile?.absolutePath == memoriesDir.absolutePath) {
+            val target = if (
+                source.parentFile?.absolutePath == memoriesDir.absolutePath ||
+                source.parentFile?.absolutePath == videosDir.absolutePath
+            ) {
                 source
             } else {
                 File(exportsCacheDir, source.name).also { source.copyTo(it, overwrite = true) }
@@ -669,9 +680,94 @@ class MediaStorageManager(private val context: Context) {
     }
 
     private fun mimeForPath(path: String): String = when {
+        path.endsWith(".mp4", true) -> "video/mp4"
         path.endsWith(".png", true) -> "image/png"
         path.endsWith(".webp", true) -> "image/webp"
         else -> "image/jpeg"
+    }
+
+    suspend fun extractVideoThumbnail(videoFile: File): File? = withContext(Dispatchers.IO) {
+        if (!videoFile.exists() || videoFile.length() == 0L) return@withContext null
+        val retriever = android.media.MediaMetadataRetriever()
+        return@withContext try {
+            retriever.setDataSource(videoFile.absolutePath)
+            val frame = retriever.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.frameAtTime
+                ?: return@withContext null
+            val thumbFile = createCaptureOutputFile("vthumb")
+            FileOutputStream(thumbFile).use { fos ->
+                frame.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+            }
+            frame.recycle()
+            if (thumbFile.exists() && thumbFile.length() > 0L) thumbFile else null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    suspend fun readVideoDurationMs(videoPath: String): Long = withContext(Dispatchers.IO) {
+        val file = File(videoPath)
+        if (!file.exists()) return@withContext 0L
+        val retriever = android.media.MediaMetadataRetriever()
+        return@withContext try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+        } catch (_: Throwable) {
+            0L
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    suspend fun exportVideoToGallery(videoPath: String, displayName: String): Uri? = withContext(Dispatchers.IO) {
+        val source = File(videoPath)
+        if (!source.exists() || source.length() == 0L) return@withContext null
+        val resolver = context.contentResolver
+        val safeName = if (displayName.endsWith(".mp4", true)) displayName else "$displayName.mp4"
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, safeName)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Memoriesss")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+        }
+        var inserted: Uri? = null
+        return@withContext try {
+            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return@withContext null
+            inserted = uri
+            resolver.openOutputStream(uri)?.use { out ->
+                source.inputStream().use { inp -> inp.copyTo(out) }
+            } ?: run {
+                resolver.delete(uri, null, null)
+                return@withContext null
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+            uri
+        } catch (_: Throwable) {
+            inserted?.let { runCatching { resolver.delete(it, null, null) } }
+            null
+        }
+    }
+
+    fun shareVideo(videoPath: String, title: String = "Memoriesss Video") {
+        val uri = getShareableUri(videoPath) ?: return
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "video/mp4"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            if (title.isNotBlank()) putExtra(Intent.EXTRA_TEXT, title)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, "Share video")
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(chooser)
     }
 
     fun sharePhoto(path: String, caption: String = "") {
@@ -732,10 +828,13 @@ class MediaStorageManager(private val context: Context) {
     }
 
     fun deletePrivateFiles(paths: List<String>) {
+        val memRoot = memoriesDir.canonicalPath
+        val vidRoot = videosDir.canonicalPath
         paths.forEach { path ->
             runCatching {
                 val f = File(path)
-                if (f.exists() && f.canonicalPath.startsWith(memoriesDir.canonicalPath)) {
+                val canon = f.canonicalPath
+                if (f.exists() && (canon.startsWith(memRoot) || canon.startsWith(vidRoot))) {
                     f.delete()
                 }
             }

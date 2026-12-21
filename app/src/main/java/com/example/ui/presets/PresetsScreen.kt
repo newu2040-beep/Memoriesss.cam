@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -123,6 +124,7 @@ fun PresetsScreen(
     val customPresets by viewModel.customPresets.collectAsStateWithLifecycle()
 
     var selectedCategory by remember { mutableStateOf(FilterCategory.ALL) }
+    var presetSearchQuery by remember { mutableStateOf("") }
     var selectedSubject by remember { mutableStateOf(SampleSubject.WOMAN) }
     var showMixerDialog by remember { mutableStateOf(false) }
     var mixerInitialA by remember { mutableStateOf("kodak_gold") }
@@ -147,7 +149,22 @@ fun PresetsScreen(
         pendingLutExport = null
     }
 
-    val filters = remember(selectedCategory) { FilmFilters.byCategory(selectedCategory) }
+    val filters = remember(selectedCategory, presetSearchQuery) {
+        val base = FilmFilters.byCategory(selectedCategory)
+        val q = presetSearchQuery.trim()
+        if (q.isEmpty()) base
+        else base.filter {
+            it.name.contains(q, ignoreCase = true) ||
+                it.stockLabel.contains(q, ignoreCase = true) ||
+                it.category.label.contains(q, ignoreCase = true) ||
+                it.id.contains(q, ignoreCase = true)
+        }
+    }
+    val filteredCustomPresets = remember(customPresets, presetSearchQuery) {
+        val q = presetSearchQuery.trim()
+        if (q.isEmpty()) customPresets
+        else customPresets.filter { it.name.contains(q, ignoreCase = true) || it.filterId.contains(q, ignoreCase = true) }
+    }
     val samplePainter = painterResource(selectedSubject.drawableRes)
 
     Column(
@@ -263,6 +280,32 @@ fun PresetsScreen(
             }
         }
 
+        // Preset & Filter Search Bar
+        OutlinedTextField(
+            value = presetSearchQuery,
+            onValueChange = { presetSearchQuery = it },
+            placeholder = { Text("Search Fuji, Y2K, Kodak, LUTs, stocks…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            singleLine = true,
+            leadingIcon = {
+                Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.onSurfaceVariant)
+            },
+            trailingIcon = {
+                if (presetSearchQuery.isNotEmpty()) {
+                    IconButton(
+                        onClick = { presetSearchQuery = "" },
+                        modifier = Modifier.testTag("presets_search_clear")
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Clear preset search")
+                    }
+                }
+            },
+            shape = RoundedCornerShape(styleSpec.chipCorner),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp)
+                .testTag("presets_search_input")
+        )
+
         // Category Filter Row
         LazyRow(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
@@ -288,7 +331,40 @@ fun PresetsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            if (customPresets.isNotEmpty()) {
+            if (filteredCustomPresets.isEmpty() && filters.isEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 36.dp, horizontal = 20.dp)
+                    ) {
+                        Icon(
+                            Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Text(
+                            text = "No presets match \"$presetSearchQuery\"",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.onSurface
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                presetSearchQuery = ""
+                                selectedCategory = FilterCategory.ALL
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Text("Show all ${FilmFilters.all.size} presets")
+                        }
+                    }
+                }
+            }
+            if (filteredCustomPresets.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(
                         text = "YOUR CUSTOM & MIXED PRESETS",
@@ -298,7 +374,7 @@ fun PresetsScreen(
                         modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
                     )
                 }
-                items(customPresets, key = { "custom_${it.id}" }) { preset ->
+                items(filteredCustomPresets, key = { "custom_${it.id}" }) { preset ->
                     val adj = remember(preset.adjustmentsJson) { PhotoAdjustments.fromJson(preset.adjustmentsJson) }
                     val cm = remember(adj) {
                         ColorMatrix(ImageProcessor.buildCombinedColorMatrix(adj).array)
@@ -338,6 +414,7 @@ fun PresetsScreen(
                                 ) {
                                     Text(
                                         text = when {
+                                            adj.lutFilePath.isNotBlank() -> "3D LUT"
                                             adj.effectStack.isNotEmpty() -> "STACK · ${adj.effectStack.size} FX"
                                             preset.filterId.startsWith("mix:") -> "MIX"
                                             else -> "CUSTOM"
@@ -377,7 +454,8 @@ fun PresetsScreen(
                                 Text(preset.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     text = buildString {
-                                        append(FilmFilters.byId(preset.filterId).name)
+                                        if (adj.lutFilePath.isNotBlank()) append("Real-Time 3D LUT · ${(adj.lutIntensity * 100).toInt()}%")
+                                        else append(FilmFilters.byId(preset.filterId).name)
                                         if (adj.effectStack.isNotEmpty()) append(" · ${adj.effectStack.size} FX")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
@@ -408,10 +486,7 @@ fun PresetsScreen(
                                         Icon(Icons.Outlined.Info, contentDescription = "Details & LUT for ${preset.name}", modifier = Modifier.size(17.dp))
                                     }
                                     IconButton(
-                                        onClick = {
-                                            viewModel.setCameraFilter(preset.filterId, preset.filterIntensity)
-                                            viewModel.selectTab(AppTab.CAMERA)
-                                        }
+                                        onClick = { viewModel.applyPresetToCamera(preset) }
                                     ) {
                                         Icon(Icons.Outlined.CameraAlt, contentDescription = "Shoot with ${preset.name}", modifier = Modifier.size(17.dp))
                                     }

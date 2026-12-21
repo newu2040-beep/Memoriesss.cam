@@ -15,6 +15,7 @@ import com.example.data.db.CustomPresetEntity
 import com.example.data.db.MemoryEntity
 import com.example.data.media.CameraSoundStyle
 import com.example.data.model.AspectRatioOption
+import com.example.data.model.CameraBodyStyle
 import com.example.data.model.CameraCaptureMode
 import com.example.data.model.CameraMegapixelOption
 import com.example.data.model.ExportFormat
@@ -44,13 +45,20 @@ import com.example.processing.CollageRenderer
 import com.example.processing.CollageTemplate
 import com.example.processing.FilmFilters
 import com.example.processing.ImageProcessor
+import com.example.processing.ImportedLutEntry
 import com.example.processing.LutAndBreakdownEngine
 import com.example.processing.LutExportFormat
+import com.example.processing.LutLibraryStore
 import com.example.processing.PhotoBoothLayout
 import com.example.processing.PhotoBoothOptions
 import com.example.processing.PhotoBoothRenderer
+import com.example.processing.RealTimeLut3D
+import androidx.camera.core.CameraInfo
 import com.example.ui.theme.MemoriesssThemeId
 import com.example.ui.theme.ThemeMode
+import com.example.video.DeviceVideoCapabilities
+import com.example.video.VideoCapabilitiesProber
+import com.example.video.VideoRecordingConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -67,6 +75,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.roundToInt
 
 enum class AppTab(val route: String, val label: String) {
     CAMERA("camera", "Camera"),
@@ -176,6 +185,25 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
     private val _cameraEffectStack = MutableStateFlow<List<EffectStackItem>>(emptyList())
     val cameraEffectStack: StateFlow<List<EffectStackItem>> = _cameraEffectStack.asStateFlow()
 
+    // Genuine real-time hardware 3D LUT library & active GPU cube
+    private val _importedLuts = MutableStateFlow<List<ImportedLutEntry>>(emptyList())
+    val importedLuts: StateFlow<List<ImportedLutEntry>> = _importedLuts.asStateFlow()
+
+    private val _activeLutEntry = MutableStateFlow<ImportedLutEntry?>(null)
+    val activeLutEntry: StateFlow<ImportedLutEntry?> = _activeLutEntry.asStateFlow()
+
+    private val _activeLut3D = MutableStateFlow<RealTimeLut3D?>(null)
+    val activeLut3D: StateFlow<RealTimeLut3D?> = _activeLut3D.asStateFlow()
+
+    private val _activeLutIntensity = MutableStateFlow(1f)
+    val activeLutIntensity: StateFlow<Float> = _activeLutIntensity.asStateFlow()
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            _importedLuts.value = LutLibraryStore.listEntries(application)
+        }
+    }
+
     // v2.0 Camera Modes & Pro / Optical controls
     private val _cameraCaptureMode = MutableStateFlow(CameraCaptureMode.INSTANT)
     val cameraCaptureMode: StateFlow<CameraCaptureMode> = _cameraCaptureMode.asStateFlow()
@@ -197,6 +225,56 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _panoramaFrames = MutableStateFlow<List<String>>(emptyList())
     val panoramaFrames: StateFlow<List<String>> = _panoramaFrames.asStateFlow()
+
+    // V4.1 OPENEYES: Live color-grading controls (shared by Photo & Video GPU preview + captures)
+    private val _cameraContrast = MutableStateFlow(0f)
+    val cameraContrast: StateFlow<Float> = _cameraContrast.asStateFlow()
+
+    private val _cameraSaturation = MutableStateFlow(0f)
+    val cameraSaturation: StateFlow<Float> = _cameraSaturation.asStateFlow()
+
+    private val _cameraVibrance = MutableStateFlow(0f)
+    val cameraVibrance: StateFlow<Float> = _cameraVibrance.asStateFlow()
+
+    private val _cameraTint = MutableStateFlow(0f)
+    val cameraTint: StateFlow<Float> = _cameraTint.asStateFlow()
+
+    private val _cameraHighlights = MutableStateFlow(0f)
+    val cameraHighlights: StateFlow<Float> = _cameraHighlights.asStateFlow()
+
+    private val _cameraShadows = MutableStateFlow(0f)
+    val cameraShadows: StateFlow<Float> = _cameraShadows.asStateFlow()
+
+    private val _cameraVignette = MutableStateFlow(0f)
+    val cameraVignette: StateFlow<Float> = _cameraVignette.asStateFlow()
+
+    private val _cameraGlow = MutableStateFlow(0f)
+    val cameraGlow: StateFlow<Float> = _cameraGlow.asStateFlow()
+
+    private val _cameraGrainLive = MutableStateFlow(0f)
+    val cameraGrainLive: StateFlow<Float> = _cameraGrainLive.asStateFlow()
+
+    private val _cameraAdjustmentsLocked = MutableStateFlow(false)
+    val cameraAdjustmentsLocked: StateFlow<Boolean> = _cameraAdjustmentsLocked.asStateFlow()
+
+    // V4.1 OPENEYES: Hardware-probed Video mode state
+    private val _videoCapabilities = MutableStateFlow<DeviceVideoCapabilities?>(null)
+    val videoCapabilities: StateFlow<DeviceVideoCapabilities?> = _videoCapabilities.asStateFlow()
+
+    private val _videoConfig = MutableStateFlow(VideoRecordingConfig())
+    val videoConfig: StateFlow<VideoRecordingConfig> = _videoConfig.asStateFlow()
+
+    private val _isRecordingVideo = MutableStateFlow(false)
+    val isRecordingVideo: StateFlow<Boolean> = _isRecordingVideo.asStateFlow()
+
+    private val _isVideoPaused = MutableStateFlow(false)
+    val isVideoPaused: StateFlow<Boolean> = _isVideoPaused.asStateFlow()
+
+    private val _videoDurationMs = MutableStateFlow(0L)
+    val videoDurationMs: StateFlow<Long> = _videoDurationMs.asStateFlow()
+
+    private val _videoAudioPeak = MutableStateFlow(0f)
+    val videoAudioPeak: StateFlow<Float> = _videoAudioPeak.asStateFlow()
 
     // Instant developing reveal sheet
     private val _developingState = MutableStateFlow<DevelopingCaptureState?>(null)
@@ -238,12 +316,50 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setCameraFilter(filterId: String, intensity: Float = _cameraFilterIntensity.value) {
+        _activeLutEntry.value = null
+        _activeLut3D.value = null
         _cameraFilterId.value = filterId
         _cameraFilterIntensity.value = intensity.coerceIn(0f, 1f)
     }
 
     fun setCameraFilterIntensity(intensity: Float) {
         _cameraFilterIntensity.value = intensity.coerceIn(0f, 1f)
+    }
+
+    fun selectRealTimeLut(entry: ImportedLutEntry) {
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) { RealTimeLut3D.loadFromFile(entry.filePath) }
+            if (loaded != null) {
+                _activeLutEntry.value = entry
+                _activeLut3D.value = loaded
+                emitMessage("Live 3D LUT: ${entry.name} (${entry.cubeSize}³)")
+            } else {
+                emitMessage("Could not load 3D LUT file")
+            }
+        }
+    }
+
+    fun clearRealTimeLut() {
+        _activeLutEntry.value = null
+        _activeLut3D.value = null
+    }
+
+    fun setActiveLutIntensity(intensity: Float) {
+        _activeLutIntensity.value = intensity.coerceIn(0f, 1f)
+    }
+
+    fun deleteImportedLut(entry: ImportedLutEntry) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                LutLibraryStore.deleteEntry(getApplication(), entry.id)
+                _importedLuts.value = LutLibraryStore.listEntries(getApplication())
+            }
+            if (_activeLutEntry.value?.id == entry.id) {
+                _activeLutEntry.value = null
+                _activeLut3D.value = null
+            }
+            emitMessage("Removed LUT \"${entry.name}\"")
+        }
     }
 
     fun setCameraExposureBias(bias: Float) {
@@ -305,7 +421,40 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun setProKelvin(kelvin: Int) {
+        if (_cameraAdjustmentsLocked.value) return
         _proKelvin.value = kelvin.coerceIn(2500, 8000)
+    }
+
+    fun setCameraContrast(v: Float) { if (!_cameraAdjustmentsLocked.value) _cameraContrast.value = v.coerceIn(-1f, 1f) }
+    fun setCameraSaturation(v: Float) { if (!_cameraAdjustmentsLocked.value) _cameraSaturation.value = v.coerceIn(-1f, 1f) }
+    fun setCameraVibrance(v: Float) { if (!_cameraAdjustmentsLocked.value) _cameraVibrance.value = v.coerceIn(-1f, 1f) }
+    fun setCameraTint(v: Float) { if (!_cameraAdjustmentsLocked.value) _cameraTint.value = v.coerceIn(-1f, 1f) }
+    fun setCameraHighlights(v: Float) { if (!_cameraAdjustmentsLocked.value) _cameraHighlights.value = v.coerceIn(-1f, 1f) }
+    fun setCameraShadows(v: Float) { if (!_cameraAdjustmentsLocked.value) _cameraShadows.value = v.coerceIn(-1f, 1f) }
+    fun setCameraVignette(v: Float) { if (!_cameraAdjustmentsLocked.value) _cameraVignette.value = v.coerceIn(0f, 1f) }
+    fun setCameraGlow(v: Float) { if (!_cameraAdjustmentsLocked.value) _cameraGlow.value = v.coerceIn(0f, 1f) }
+    fun setCameraGrainLive(v: Float) { if (!_cameraAdjustmentsLocked.value) _cameraGrainLive.value = v.coerceIn(0f, 1f) }
+
+    fun toggleCameraAdjustmentsLock() {
+        val next = !_cameraAdjustmentsLocked.value
+        _cameraAdjustmentsLocked.value = next
+        emitMessage(if (next) "Adjustments & exposure locked" else "Adjustments unlocked")
+    }
+
+    fun resetCameraColorGrade() {
+        _cameraContrast.value = 0f
+        _cameraSaturation.value = 0f
+        _cameraVibrance.value = 0f
+        _cameraTint.value = 0f
+        _cameraHighlights.value = 0f
+        _cameraShadows.value = 0f
+        _cameraVignette.value = 0f
+        _cameraGlow.value = 0f
+        _cameraGrainLive.value = 0f
+        _cameraExposureBias.value = 0f
+        _cameraBrightnessBias.value = 0f
+        _proKelvin.value = 5500
+        emitMessage("Color grade reset")
     }
 
     fun resetProControls() {
@@ -313,6 +462,105 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
         _proShutterNs.value = 0L
         _proKelvin.value = 5500
         _cameraExposureBias.value = 0f
+    }
+
+    fun probeVideoCapabilities(cameraInfo: CameraInfo?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val caps = VideoCapabilitiesProber.probe(cameraInfo)
+            _videoCapabilities.value = caps
+            val cur = _videoConfig.value
+            val safeCodec = if (cur.codec in caps.supportedCodecs) cur.codec else caps.supportedCodecs.first()
+            val safeRes = if (cur.resolution in caps.supportedResolutions) cur.resolution else caps.supportedResolutions.last()
+            val fpsOptions = caps.supportedFpsFor(safeRes)
+            val safeFps = if (cur.fps in fpsOptions) cur.fps else fpsOptions.firstOrNull() ?: 30
+            val safeAudio = if (cur.audioPreset in caps.supportedAudioPresets) cur.audioPreset else caps.supportedAudioPresets.last()
+            val safeBitrate = cur.bitrateMbps.coerceIn(caps.minBitrateMbps, caps.maxBitrateMbps)
+            _videoConfig.value = cur.copy(
+                codec = safeCodec,
+                resolution = safeRes,
+                fps = safeFps,
+                audioPreset = safeAudio,
+                bitrateMbps = safeBitrate
+            )
+        }
+    }
+
+    fun updateVideoConfig(transform: (VideoRecordingConfig) -> VideoRecordingConfig) {
+        val caps = _videoCapabilities.value
+        val next = transform(_videoConfig.value)
+        _videoConfig.value = if (caps != null) {
+            val fpsList = caps.supportedFpsFor(next.resolution)
+            next.copy(
+                fps = if (next.fps in fpsList) next.fps else fpsList.firstOrNull() ?: 30,
+                bitrateMbps = next.bitrateMbps.coerceIn(caps.minBitrateMbps, caps.maxBitrateMbps)
+            )
+        } else {
+            next
+        }
+    }
+
+    fun setVideoRecordingUi(recording: Boolean, paused: Boolean = false) {
+        _isRecordingVideo.value = recording
+        _isVideoPaused.value = paused
+        if (!recording) {
+            _videoDurationMs.value = 0L
+            _videoAudioPeak.value = 0f
+        }
+    }
+
+    fun updateVideoDurationMs(ms: Long) {
+        _videoDurationMs.value = ms.coerceAtLeast(0L)
+    }
+
+    fun updateVideoAudioPeak(peak: Float) {
+        _videoAudioPeak.value = peak.coerceIn(0f, 1f)
+    }
+
+    fun onVideoRecordingFinished(
+        videoFile: File,
+        durationMs: Long,
+        config: VideoRecordingConfig,
+        locationLabel: String = ""
+    ) {
+        viewModelScope.launch {
+            if (!videoFile.exists() || videoFile.length() == 0L) {
+                emitMessage("Video recording was empty")
+                return@launch
+            }
+            val thumb = repository.mediaStorage.extractVideoThumbnail(videoFile)
+            val actualDuration = if (durationMs > 200L) durationMs else repository.mediaStorage.readVideoDurationMs(videoFile.absolutePath)
+            val secs = (actualDuration / 1000L).coerceAtLeast(1L)
+            val timeStr = String.format(Locale.US, "%d:%02d", secs / 60L, secs % 60L)
+            val dateLabel = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val filterUsed = _activeLutEntry.value?.name ?: FilmFilters.byId(_cameraFilterId.value).name
+            val prefs = preferences.value
+            val entity = MemoryEntity(
+                originalPath = videoFile.absolutePath,
+                editedPath = thumb?.absolutePath ?: videoFile.absolutePath,
+                filterId = if (_activeLutEntry.value != null) "lut3d" else _cameraFilterId.value,
+                filterIntensity = if (_activeLutEntry.value != null) _activeLutIntensity.value else _cameraFilterIntensity.value,
+                frameStyleId = "borderless",
+                caption = "${config.aspectRatio.label} Cinema · $timeStr",
+                note = "Filter: $filterUsed · Audio: ${if (config.recordAudio) config.audioPreset.label else "Muted"}",
+                dateLabel = dateLabel,
+                locationLabel = locationLabel.ifBlank { "${config.codec.label} ${config.bitrateMbps.roundToInt()}Mbps" },
+                aspectRatio = "${config.resolution.label} ${config.fps}fps · $timeStr",
+                timestamp = System.currentTimeMillis(),
+                adjustmentsJson = "{}",
+                exifSummary = "${config.resolution.label} · ${config.fps}fps · ${config.codec.label} ${config.bitrateMbps.roundToInt()}Mbps",
+                mediaType = "video"
+            )
+            repository.saveMemory(entity)
+            if (prefs.autoSaveToGallery) {
+                val displayName = "Memoriesss_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.mp4"
+                val exported = repository.mediaStorage.exportVideoToGallery(videoFile.absolutePath, displayName)
+                if (exported != null) {
+                    emitMessage("Saved video ($timeStr) to Movies/Memoriesss")
+                    return@launch
+                }
+            }
+            emitMessage("Saved cinema clip ($timeStr) to Memories")
+        }
     }
 
     fun addPanoramaFrame(file: File) {
@@ -418,8 +666,8 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
                 return@launch
             }
             val dateLabel = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-            val proTempDelta = if (captureMode == CameraCaptureMode.PRO && proKelvin != 5500) {
-                ((proKelvin - 5500) / 2500f).coerceIn(-0.6f, 0.6f)
+            val liveTempDelta = if (fromCamera && proKelvin != 5500) {
+                ((proKelvin - 5500) / 2500f).coerceIn(-0.8f, 0.8f)
             } else 0f
             val baseSharpness = if (fromCamera) {
                 when (captureMode) {
@@ -428,22 +676,47 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
                 }
             } else 0f
 
+            val liveLut = if (fromCamera) _activeLutEntry.value else null
+            val activeFilterSpec = FilmFilters.byId(_cameraFilterId.value)
+            val resolvedFrameId = if (fromCamera &&
+                prefs.cameraBodyStyle == CameraBodyStyle.POLAROID_INSTANT &&
+                prefs.defaultFrameStyle.isBorderless
+            ) {
+                FrameStyle.CLASSIC_POLAROID.id
+            } else {
+                prefs.defaultFrameStyle.id
+            }
             val initialAdj = PhotoAdjustments(
-                filterId = if (fromCamera) _cameraFilterId.value else "original",
+                filterId = when {
+                    !fromCamera -> "original"
+                    liveLut != null -> "original"
+                    else -> _cameraFilterId.value
+                },
                 filterIntensity = if (fromCamera) _cameraFilterIntensity.value else 0.85f,
                 exposure = if (fromCamera) _cameraExposureBias.value * 0.4f else 0f,
                 brightness = if (fromCamera) _cameraBrightnessBias.value * 0.4f else 0f,
-                temperature = proTempDelta,
+                contrast = if (fromCamera) _cameraContrast.value * 0.65f else 0f,
+                saturation = if (fromCamera) _cameraSaturation.value * 0.85f else 0f,
+                vibrance = if (fromCamera) _cameraVibrance.value * 0.85f else 0f,
+                highlights = if (fromCamera) _cameraHighlights.value * 0.7f else 0f,
+                shadows = if (fromCamera) _cameraShadows.value * 0.7f else 0f,
+                temperature = liveTempDelta,
+                tint = if (fromCamera) _cameraTint.value * 0.7f else 0f,
+                vignette = if (fromCamera) _cameraVignette.value else 0f,
+                halation = if (fromCamera) (_cameraGlow.value * 0.45f + activeFilterSpec.halation * _cameraFilterIntensity.value).coerceIn(0f, 1f) else 0f,
+                portraitBlur = if (fromCamera && captureMode == CameraCaptureMode.PORTRAIT) 0.58f else 0f,
                 sharpness = baseSharpness,
-                grain = if (fromCamera) prefs.cameraGrain else 0f,
+                grain = if (fromCamera) maxOf(prefs.cameraGrain, _cameraGrainLive.value) else 0f,
                 grainStyleId = prefs.cameraGrainStyle.id,
                 grainSize = prefs.cameraGrainSize,
-                frameStyleId = prefs.defaultFrameStyle.id,
+                frameStyleId = resolvedFrameId,
                 showDateStamp = prefs.defaultDateStamp,
                 showWatermark = prefs.watermarkEnabled,
                 watermarkText = prefs.watermarkText,
                 motionFramePaths = motionBurstPaths,
-                effectStack = if (fromCamera) _cameraEffectStack.value else emptyList()
+                effectStack = if (fromCamera) _cameraEffectStack.value else emptyList(),
+                lutFilePath = liveLut?.filePath ?: "",
+                lutIntensity = if (liveLut != null) _activeLutIntensity.value else 1f
             )
             val preview = ImageProcessor.processPhoto(bitmap, initialAdj, maxDimension = 1000)
             val resolvedAspect = if (isPano) bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f) else ratioValue
@@ -505,7 +778,9 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
             next.straightenAngle != a.straightenAngle ||
             next.flipHorizontal != a.flipHorizontal ||
             next.flipVertical != a.flipVertical ||
-            next.effectStack != a.effectStack
+            next.effectStack != a.effectStack ||
+            next.lutFilePath != a.lutFilePath ||
+            next.lutIntensity != a.lutIntensity
         _developingState.value = current.copy(adjustments = next)
         if (visualChanged) {
             viewModelScope.launch {
@@ -1235,6 +1510,41 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
             _selectedTab.value = AppTab.STUDIO
             emitMessage("Applied preset \"${preset.name}\"")
         } else {
+            applyPresetToCamera(preset)
+        }
+    }
+
+    fun applyPresetToCamera(preset: CustomPresetEntity) {
+        val adj = PhotoAdjustments.fromJson(preset.adjustmentsJson)
+        if (adj.lutFilePath.isNotBlank() && File(adj.lutFilePath).exists()) {
+            viewModelScope.launch {
+                val loaded = withContext(Dispatchers.IO) { RealTimeLut3D.loadFromFile(adj.lutFilePath) }
+                if (loaded != null) {
+                    val match = _importedLuts.value.firstOrNull { it.filePath == adj.lutFilePath }
+                        ?: ImportedLutEntry(
+                            id = "preset_${preset.id}",
+                            name = preset.name,
+                            formatLabel = loaded.formatLabel,
+                            cubeSize = loaded.size,
+                            filePath = adj.lutFilePath
+                        )
+                    _activeLutEntry.value = match
+                    _activeLut3D.value = loaded
+                    _activeLutIntensity.value = adj.lutIntensity
+                    _selectedTab.value = AppTab.CAMERA
+                    emitMessage("Live 3D LUT loaded: \"${preset.name}\" (${loaded.size}³)")
+                } else {
+                    _activeLutEntry.value = null
+                    _activeLut3D.value = null
+                    _cameraFilterId.value = preset.filterId
+                    _cameraFilterIntensity.value = preset.filterIntensity
+                    _selectedTab.value = AppTab.CAMERA
+                    emitMessage("Loaded \"${preset.name}\" on camera")
+                }
+            }
+        } else {
+            _activeLutEntry.value = null
+            _activeLut3D.value = null
             _cameraFilterId.value = preset.filterId
             _cameraFilterIntensity.value = preset.filterIntensity
             _selectedTab.value = AppTab.CAMERA
@@ -1245,8 +1555,35 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
     fun saveCustomPreset(name: String, fromStudio: Boolean = true) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
+        val prefs = preferences.value
         val adj = if (fromStudio) _studioState.value.adjustments
-        else PhotoAdjustments(filterId = _cameraFilterId.value, filterIntensity = _cameraFilterIntensity.value)
+        else {
+            val liveLut = _activeLutEntry.value
+            val liveTempDelta = if (_proKelvin.value != 5500) ((_proKelvin.value - 5500) / 2500f).coerceIn(-0.8f, 0.8f) else 0f
+            PhotoAdjustments(
+                filterId = if (liveLut != null) "original" else _cameraFilterId.value,
+                filterIntensity = _cameraFilterIntensity.value,
+                exposure = _cameraExposureBias.value * 0.4f,
+                brightness = _cameraBrightnessBias.value * 0.4f,
+                contrast = _cameraContrast.value * 0.65f,
+                saturation = _cameraSaturation.value * 0.85f,
+                vibrance = _cameraVibrance.value * 0.85f,
+                highlights = _cameraHighlights.value * 0.7f,
+                shadows = _cameraShadows.value * 0.7f,
+                temperature = liveTempDelta,
+                tint = _cameraTint.value * 0.7f,
+                vignette = _cameraVignette.value,
+                halation = _cameraGlow.value * 0.45f,
+                grain = maxOf(prefs.cameraGrain, _cameraGrainLive.value),
+                grainStyleId = prefs.cameraGrainStyle.id,
+                grainSize = prefs.cameraGrainSize,
+                sharpness = prefs.cameraSharpness,
+                frameStyleId = prefs.defaultFrameStyle.id,
+                effectStack = _cameraEffectStack.value,
+                lutFilePath = liveLut?.filePath ?: "",
+                lutIntensity = if (liveLut != null) _activeLutIntensity.value else 1f
+            )
+        }
         viewModelScope.launch {
             repository.saveCustomPreset(
                 CustomPresetEntity(
@@ -1257,7 +1594,7 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
                     adjustmentsJson = adj.toJson()
                 )
             )
-            emitMessage("Saved preset \"$trimmed\"")
+            emitMessage("Saved film recipe \"$trimmed\"")
         }
     }
 
@@ -1431,47 +1768,127 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /**
-     * Imports a user LUT file (.cube, .3dl, .json recipe, or Hald CLUT .png) into custom presets.
+     * Imports a user LUT file (.cube, .3dl, Hald CLUT .png, or .json recipe).
+     * True 3D LUT files are saved losslessly as `.mlut3d` binaries and wired directly
+     * into the OpenGL ES 3.0 `sampler3D` live camera pipeline & CPU trilinear renderer.
      */
+    fun importRealTimeLutFromUri(uri: Uri, applyToCamera: Boolean = true) {
+        importLutInternal(uri, forceApplyToCamera = applyToCamera)
+    }
+
     fun importLutFromUri(uri: Uri) {
+        importLutInternal(uri, forceApplyToCamera = false)
+    }
+
+    private fun importLutInternal(uri: Uri, forceApplyToCamera: Boolean) {
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                val resolver = getApplication<Application>().contentResolver
+            data class ImportOutcome(
+                val name: String,
+                val formatLabel: String,
+                val cubeSize: Int,
+                val entry: ImportedLutEntry?,
+                val realLut: RealTimeLut3D?,
+                val adjustments: PhotoAdjustments
+            )
+
+            val outcome = withContext(Dispatchers.IO) {
+                val appCtx = getApplication<Application>()
+                val resolver = appCtx.contentResolver
                 val fileName = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                     if (c.moveToFirst()) c.getString(0) else null
                 } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Imported_LUT.cube"
                 val lower = fileName.lowercase(Locale.US)
+
                 if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp")) {
-                    val bmp = resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+                    val bmp = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
                         ?: return@withContext null
-                    LutAndBreakdownEngine.parseHaldClutBitmap(fileName, bmp).also { bmp.recycle() }
+                    val realLut = RealTimeLut3D.parseHaldClutBitmap(fileName, bmp)
+                    if (realLut != null) {
+                        bmp.recycle()
+                        val entry = LutLibraryStore.saveLut(appCtx, realLut)
+                        val adj = PhotoAdjustments(
+                            filterId = "original",
+                            filterIntensity = 1f,
+                            lutFilePath = entry.filePath,
+                            lutIntensity = 1f
+                        )
+                        ImportOutcome(realLut.name, realLut.formatLabel, realLut.size, entry, realLut, adj)
+                    } else {
+                        val fallback = LutAndBreakdownEngine.parseHaldClutBitmap(fileName, bmp)
+                        bmp.recycle()
+                        fallback?.let { ImportOutcome(it.name, it.formatLabel, 0, null, null, it.adjustments) }
+                    }
                 } else {
-                    val text = resolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: return@withContext null
-                    LutAndBreakdownEngine.parseTextLut(fileName, text)
+                    val bytes = resolver.openInputStream(uri)?.use { ins ->
+                        val maxBytes = 25 * 1024 * 1024 // Guard against unexpectedly huge files
+                        val raw = ins.readBytes()
+                        if (raw.size > maxBytes) return@withContext null
+                        raw
+                    } ?: return@withContext null
+                    val text = bytes.toString(Charsets.UTF_8)
+                    val realLut = RealTimeLut3D.parseText(fileName, text)
+                    if (realLut != null) {
+                        val entry = LutLibraryStore.saveLut(appCtx, realLut)
+                        val adj = PhotoAdjustments(
+                            filterId = "original",
+                            filterIntensity = 1f,
+                            lutFilePath = entry.filePath,
+                            lutIntensity = 1f
+                        )
+                        ImportOutcome(realLut.name, realLut.formatLabel, realLut.size, entry, realLut, adj)
+                    } else {
+                        val fallback = LutAndBreakdownEngine.parseTextLut(fileName, text)
+                        fallback?.let { ImportOutcome(it.name, it.formatLabel, 0, null, null, it.adjustments) }
+                    }
                 }
             }
-            if (result == null) {
-                emitMessage("Could not parse LUT. Supports .cube, .3dl, .json & Hald CLUT .png")
+
+            if (outcome == null) {
+                emitMessage("Could not parse LUT. Supports .cube, .3dl, Hald CLUT .png & .json")
                 return@launch
             }
+
+            if (outcome.entry != null) {
+                _importedLuts.value = withContext(Dispatchers.IO) { LutLibraryStore.listEntries(getApplication()) }
+            }
+
             val entity = CustomPresetEntity(
-                name = result.name,
-                filterId = result.adjustments.filterId,
-                filterIntensity = result.adjustments.filterIntensity,
-                frameStyleId = result.adjustments.frameStyleId,
-                adjustmentsJson = result.adjustments.toJson()
+                name = outcome.name,
+                filterId = outcome.adjustments.filterId,
+                filterIntensity = outcome.adjustments.filterIntensity,
+                frameStyleId = outcome.adjustments.frameStyleId,
+                adjustmentsJson = outcome.adjustments.toJson()
             )
             repository.saveCustomPreset(entity)
-            if (_studioState.value.sourceBitmap != null) {
-                updateStudioAdjustment(pushUndo = true) { cur ->
-                    result.adjustments.copy(caption = cur.caption, stickers = cur.stickers)
+
+            if (outcome.realLut != null && outcome.entry != null) {
+                if (forceApplyToCamera || _studioState.value.sourceBitmap == null) {
+                    _activeLutEntry.value = outcome.entry
+                    _activeLut3D.value = outcome.realLut
+                    _activeLutIntensity.value = 1f
+                } else {
+                    updateStudioAdjustment(pushUndo = true) { cur ->
+                        cur.copy(
+                            filterId = "original",
+                            lutFilePath = outcome.entry.filePath,
+                            lutIntensity = 1f
+                        )
+                    }
                 }
+                emitMessage("Loaded lossless ${outcome.cubeSize}³ 3D LUT: \"${outcome.name}\"")
             } else {
-                _cameraFilterId.value = result.adjustments.filterId
-                _cameraFilterIntensity.value = result.adjustments.filterIntensity
+                if (_studioState.value.sourceBitmap != null && !forceApplyToCamera) {
+                    updateStudioAdjustment(pushUndo = true) { cur ->
+                        outcome.adjustments.copy(caption = cur.caption, stickers = cur.stickers)
+                    }
+                } else {
+                    _activeLutEntry.value = null
+                    _activeLut3D.value = null
+                    _cameraFilterId.value = outcome.adjustments.filterId
+                    _cameraFilterIntensity.value = outcome.adjustments.filterIntensity
+                }
+                emitMessage("Imported ${outcome.formatLabel}: \"${outcome.name}\"")
             }
-            emitMessage("Imported ${result.formatLabel}: \"${result.name}\"")
         }
     }
 
@@ -1646,6 +2063,19 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun exportVideoMemoryToGallery(memory: MemoryEntity) {
+        viewModelScope.launch {
+            val uri = repository.mediaStorage.exportVideoToGallery(
+                memory.originalPath,
+                "Memoriesss_Cinema_${memory.id}.mp4"
+            )
+            emitMessage(
+                if (uri != null) "Exported cinema clip to Movies/Memoriesss"
+                else "Video export failed"
+            )
+        }
+    }
+
     fun createAlbum(name: String, description: String) {
         if (name.isBlank()) return
         viewModelScope.launch {
@@ -1710,6 +2140,19 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
     fun setTheme(id: MemoriesssThemeId) = viewModelScope.launch { repository.preferences.setTheme(id) }
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { repository.preferences.setThemeMode(mode) }
     fun setAppFontStyle(style: com.example.ui.theme.AppFontStyle) = viewModelScope.launch { repository.preferences.setAppFontStyle(style) }
+    fun setCameraBodyStyle(style: CameraBodyStyle, switchStarterFilm: Boolean = true) {
+        viewModelScope.launch {
+            repository.preferences.setCameraBodyStyle(style)
+            if (switchStarterFilm && _activeLutEntry.value == null) {
+                val starterFilter = when (style) {
+                    CameraBodyStyle.KODAK_VINTAGE -> "portra"
+                    CameraBodyStyle.POLAROID_INSTANT -> "polaroid_classic"
+                    CameraBodyStyle.FUJIFILM_CLASSIC -> "fujicolor_200"
+                }
+                _cameraFilterId.value = starterFilter
+            }
+        }
+    }
     fun setSilentShutter(enabled: Boolean) = viewModelScope.launch { repository.preferences.setSilentShutter(enabled) }
     fun setCameraSoundStyle(style: CameraSoundStyle) = viewModelScope.launch { repository.preferences.setCameraSoundStyle(style) }
     fun setPrintSoundEnabled(enabled: Boolean) = viewModelScope.launch { repository.preferences.setPrintSoundEnabled(enabled) }

@@ -31,6 +31,12 @@ enum class CameraSoundStyle(val label: String) {
     STUDIO_STROBE("Studio Strobe"),
     TOY_CAM("Toy Cam"),
     SHUTTER_BEEP("Focus Beep"),
+    DIGITAL_SNAP("Digital Snap"),
+    SONY_ALPHA("Sony Alpha Pro"),
+    CANON_EOS("Canon EOS R"),
+    FUJI_X_SHUTTER("Fuji X-Dial"),
+    KODAK_ADVANCE("Kodak Pro Wind"),
+    VIDEO_SLATE("Cinema Slate"),
     SILENT("Silent")
 }
 
@@ -185,7 +191,71 @@ object MemoriesssSoundEngine {
                 Thread.sleep(28)
                 playFilteredBurst(durationMs = 46, centerFreq = 1480f, resonance = 0.5f, gain = 0.40f, decay = 56f)
             }
+            CameraSoundStyle.DIGITAL_SNAP -> scope.launch {
+                // Crisp modern digital compact shutter chime + micro click
+                playMixedBuffer(durationMs = 95, sampleRate = 44100) { mix, sr ->
+                    addTonePulse(mix, sr, startMs = 0f, durMs = 34f, freq = 1980f, harm2 = 0.08f, decay = 78f, gain = 0.22f)
+                    addFilteredNoise(mix, sr, startMs = 14f, durMs = 18f, centerHz = 3400f, resonance = 0.65f, decay = 135f, gain = 0.30f)
+                    addTonePulse(mix, sr, startMs = 28f, durMs = 40f, freq = 2640f, harm2 = 0.05f, decay = 82f, gain = 0.18f)
+                }
+            }
+            CameraSoundStyle.SONY_ALPHA -> scope.launch {
+                // Ultra-fast flagship dual-curtain Alpha mechanical transient
+                playMixedBuffer(durationMs = 105, sampleRate = 44100) { mix, sr ->
+                    addFilteredNoise(mix, sr, startMs = 0f, durMs = 14f, centerHz = 3900f, resonance = 0.78f, decay = 155f, gain = 0.46f)
+                    addTonePulse(mix, sr, startMs = 0f, durMs = 16f, freq = 760f, harm2 = 0.28f, decay = 140f, gain = 0.28f)
+                    addFilteredNoise(mix, sr, startMs = 22f, durMs = 22f, centerHz = 2550f, resonance = 0.66f, decay = 115f, gain = 0.40f)
+                    addTonePulse(mix, sr, startMs = 24f, durMs = 20f, freq = 510f, harm2 = 0.22f, decay = 125f, gain = 0.22f)
+                }
+            }
+            CameraSoundStyle.CANON_EOS -> scope.launch {
+                // Warm resonant EOS R mirrorless shutter double-thump
+                playMixedBuffer(durationMs = 128, sampleRate = 44100) { mix, sr ->
+                    addTonePulse(mix, sr, startMs = 0f, durMs = 30f, freq = 340f, harm2 = 0.30f, decay = 88f, gain = 0.38f)
+                    addFilteredNoise(mix, sr, startMs = 4f, durMs = 28f, centerHz = 1850f, resonance = 0.56f, decay = 92f, gain = 0.44f)
+                    addTonePulse(mix, sr, startMs = 38f, durMs = 34f, freq = 260f, harm2 = 0.24f, decay = 80f, gain = 0.32f)
+                    addFilteredNoise(mix, sr, startMs = 40f, durMs = 32f, centerHz = 1320f, resonance = 0.50f, decay = 86f, gain = 0.36f)
+                }
+            }
+            CameraSoundStyle.FUJI_X_SHUTTER -> scope.launch {
+                // Silky precision Fuji leaf click + fine machined brass dial detent
+                playMixedBuffer(durationMs = 98, sampleRate = 44100) { mix, sr ->
+                    addFilteredNoise(mix, sr, startMs = 0f, durMs = 16f, centerHz = 2950f, resonance = 0.80f, decay = 135f, gain = 0.34f)
+                    addTonePulse(mix, sr, startMs = 6f, durMs = 22f, freq = 1480f, harm2 = 0.14f, decay = 115f, gain = 0.18f)
+                    addFilteredNoise(mix, sr, startMs = 24f, durMs = 18f, centerHz = 2200f, resonance = 0.74f, decay = 120f, gain = 0.28f)
+                }
+            }
+            CameraSoundStyle.KODAK_ADVANCE -> scope.launch {
+                // Warm vintage film snap followed by smooth mechanical thumb-wind lever
+                playMixedBuffer(durationMs = 340, sampleRate = 44100) { mix, sr ->
+                    addFilteredNoise(mix, sr, startMs = 0f, durMs = 36f, centerHz = 1180f, resonance = 0.50f, decay = 62f, gain = 0.48f)
+                    addTonePulse(mix, sr, startMs = 0f, durMs = 28f, freq = 280f, harm2 = 0.34f, decay = 70f, gain = 0.32f)
+                    addRatchetSegment(mix, sr, startMs = 74f, durMs = 220f, rateHz = 24f, toneHz = 1360f, gain = 0.20f)
+                }
+            }
+            CameraSoundStyle.VIDEO_SLATE -> scope.launch {
+                // Crisp dual-tone cinema clapper slate beep
+                playMixedBuffer(durationMs = 145, sampleRate = 44100) { mix, sr ->
+                    addTonePulse(mix, sr, startMs = 0f, durMs = 56f, freq = 1000f, harm2 = 0.08f, decay = 28f, gain = 0.26f)
+                    addFilteredNoise(mix, sr, startMs = 66f, durMs = 26f, centerHz = 2200f, resonance = 0.60f, decay = 95f, gain = 0.38f)
+                }
+            }
             CameraSoundStyle.SILENT -> Unit
+        }
+    }
+
+    fun playVideoTone(start: Boolean, silentOverride: Boolean = false) {
+        if (silentOverride) return
+        scope.launch {
+            if (start) {
+                playToneNow(freq = 880f, durationMs = 60, gain = 0.18f)
+                Thread.sleep(48)
+                playToneNow(freq = 1318f, durationMs = 80, gain = 0.20f)
+            } else {
+                playToneNow(freq = 1174f, durationMs = 60, gain = 0.18f)
+                Thread.sleep(46)
+                playToneNow(freq = 659f, durationMs = 95, gain = 0.18f)
+            }
         }
     }
 

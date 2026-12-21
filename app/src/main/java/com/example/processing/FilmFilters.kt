@@ -1038,6 +1038,236 @@ object FilmFilters {
             colorMatrix = buildMatrix(contrast = 1.04f, brightness = 6f, saturation = 0.05f, rScale = 1.05f, gScale = 1.02f, bScale = 0.95f, rOffset = 6f, gOffset = 3f, bOffset = -3f),
             fade = 0.14f, grain = 0.14f, softGlow = 0.12f,
             previewColor = Color(0xFFB5ABA0)
+        ),
+        // ─── V4.1 OPENEYES: Fuji Simulations, Y2K Digicam & Unique Cinema Looks ───
+        FilmFilterSpec(
+            id = "fuji_classic_chrome",
+            name = "Classic Chrome",
+            category = FilterCategory.FUJI_Y2K,
+            stockLabel = "X-CHROME",
+            colorMatrix = buildMatrix(contrast = 1.14f, brightness = -3f, saturation = 0.78f, rScale = 1.02f, gScale = 1.01f, bScale = 0.94f, rOffset = 2f, gOffset = 3f, bOffset = 4f),
+            fade = 0.08f, grain = 0.14f, clarityBoost = 0.28f, splitCoolBoost = 0.16f, crushedBlacks = 0.16f, skinSafe = true,
+            secondaryCategories = setOf(FilterCategory.PRO_CAMERA, FilterCategory.FILM),
+            previewColor = Color(0xFF7D8B86)
+        ),
+        FilmFilterSpec(
+            id = "fuji_classic_neg",
+            name = "Classic Neg",
+            category = FilterCategory.FUJI_Y2K,
+            stockLabel = "X-NEG 160",
+            colorMatrix = buildMatrix(contrast = 1.24f, brightness = -4f, saturation = 1.08f, rScale = 1.12f, gScale = 0.97f, bScale = 0.92f, rOffset = 8f, gOffset = 2f, bOffset = 5f),
+            grain = 0.18f, vignette = 0.16f, splitWarmthBoost = 0.22f, splitCoolBoost = 0.20f, crushedBlacks = 0.22f,
+            secondaryCategories = setOf(FilterCategory.FILM, FilterCategory.VINTAGE),
+            previewColor = Color(0xFFB85B4C)
+        ),
+        FilmFilterSpec(
+            id = "fuji_eterna_cinema",
+            name = "Eterna Cinema",
+            category = FilterCategory.FUJI_Y2K,
+            stockLabel = "ETERNA",
+            colorMatrix = buildMatrix(contrast = 0.88f, brightness = 6f, saturation = 0.74f, rScale = 0.96f, gScale = 1.02f, bScale = 1.04f, rOffset = 0f, gOffset = 5f, bOffset = 8f),
+            fade = 0.22f, softGlow = 0.14f, splitCoolBoost = 0.18f, skinSafe = true,
+            secondaryCategories = setOf(FilterCategory.PRO_CAMERA),
+            previewColor = Color(0xFF6B858C)
+        ),
+        FilmFilterSpec(
+            id = "fuji_nostalgic_neg",
+            name = "Nostalgic Neg",
+            category = FilterCategory.FUJI_Y2K,
+            stockLabel = "N-NEG",
+            colorMatrix = buildMatrix(contrast = 1.10f, brightness = 2f, saturation = 1.14f, rScale = 1.14f, gScale = 1.02f, bScale = 0.85f, rOffset = 14f, gOffset = 5f, bOffset = -6f),
+            fade = 0.12f, grain = 0.15f, splitWarmthBoost = 0.28f, softGlow = 0.10f, skinSafe = true,
+            secondaryCategories = setOf(FilterCategory.FILM, FilterCategory.VINTAGE),
+            previewColor = Color(0xFFD69A4C)
+        ),
+        FilmFilterSpec(
+            id = "y2k_ccd_flash",
+            name = "Y2K CCD Flash",
+            category = FilterCategory.FUJI_Y2K,
+            stockLabel = "CCD 2003",
+            colorMatrix = buildMatrix(contrast = 1.18f, brightness = 10f, saturation = 1.22f, rScale = 1.04f, gScale = 1.06f, bScale = 1.14f, rOffset = 6f, gOffset = 8f, bOffset = 14f),
+            softGlow = 0.24f, grain = 0.20f, clarityBoost = 0.18f,
+            secondaryCategories = setOf(FilterCategory.AESTHETIC, FilterCategory.LIFESTYLE),
+            previewColor = Color(0xFF7CA7E8)
+        ),
+        FilmFilterSpec(
+            id = "y2k_cyber_blue",
+            name = "Y2K Cyber Blue",
+            category = FilterCategory.FUJI_Y2K,
+            stockLabel = "CYBER 99",
+            colorMatrix = buildMatrix(contrast = 1.22f, brightness = 0f, saturation = 1.16f, rScale = 0.84f, gScale = 1.06f, bScale = 1.26f, rOffset = -10f, gOffset = 6f, bOffset = 22f),
+            softGlow = 0.22f, vignette = 0.24f, grain = 0.22f, splitCoolBoost = 0.30f,
+            secondaryCategories = setOf(FilterCategory.AESTHETIC),
+            previewColor = Color(0xFF39A9FF)
+        ),
+        FilmFilterSpec(
+            id = "y2k_cherry_digicam",
+            name = "Y2K Cherry Pop",
+            category = FilterCategory.FUJI_Y2K,
+            stockLabel = "DIGI POP",
+            colorMatrix = buildMatrix(contrast = 1.16f, brightness = 6f, saturation = 1.30f, rScale = 1.18f, gScale = 0.94f, bScale = 1.08f, rOffset = 14f, gOffset = -4f, bOffset = 8f),
+            softGlow = 0.26f, vibranceBoost = 0.32f, grain = 0.16f,
+            secondaryCategories = setOf(FilterCategory.AESTHETIC),
+            previewColor = Color(0xFFE65C9C)
+        ),
+        FilmFilterSpec(
+            id = "y2k_dream_dv",
+            name = "Y2K MiniDV",
+            category = FilterCategory.FUJI_Y2K,
+            stockLabel = "MINIDV",
+            colorMatrix = buildMatrix(contrast = 0.95f, brightness = 7f, saturation = 0.92f, rScale = 1.02f, gScale = 1.07f, bScale = 1.09f, rOffset = 4f, gOffset = 9f, bOffset = 10f),
+            fade = 0.20f, grain = 0.26f, softGlow = 0.18f, vignette = 0.18f,
+            secondaryCategories = setOf(FilterCategory.VINTAGE, FilterCategory.AESTHETIC),
+            previewColor = Color(0xFF8FB8B2)
+        ),
+        FilmFilterSpec(
+            id = "openeyes_emerald",
+            name = "OpenEyes Emerald",
+            category = FilterCategory.FUJI_Y2K,
+            stockLabel = "OPEN 400",
+            colorMatrix = buildMatrix(contrast = 1.16f, brightness = -2f, saturation = 1.12f, rScale = 0.90f, gScale = 1.14f, bScale = 1.04f, rOffset = -4f, gOffset = 10f, bOffset = 6f),
+            vignette = 0.20f, splitWarmthBoost = 0.14f, splitCoolBoost = 0.24f, clarityBoost = 0.24f,
+            secondaryCategories = setOf(FilterCategory.PRO_CAMERA),
+            previewColor = Color(0xFF288B6D)
+        ),
+        FilmFilterSpec(
+            id = "solar_flare_80s",
+            name = "Solar Flare 80s",
+            category = FilterCategory.FUJI_Y2K,
+            stockLabel = "FLARE 84",
+            colorMatrix = buildMatrix(contrast = 1.18f, brightness = 4f, saturation = 1.28f, rScale = 1.20f, gScale = 1.02f, bScale = 0.80f, rOffset = 18f, gOffset = 4f, bOffset = -10f),
+            lightLeak = 0.30f, softGlow = 0.28f, grain = 0.18f, splitWarmthBoost = 0.30f,
+            secondaryCategories = setOf(FilterCategory.VINTAGE),
+            previewColor = Color(0xFFFF7A36)
+        ),
+        FilmFilterSpec(
+            id = "infrared_dream",
+            name = "Infrared Dream",
+            category = FilterCategory.FUJI_Y2K,
+            stockLabel = "AERO IR",
+            colorMatrix = buildMatrix(contrast = 1.22f, brightness = 3f, saturation = 1.32f, rScale = 1.28f, gScale = 0.78f, bScale = 1.06f, rOffset = 18f, gOffset = -12f, bOffset = 6f),
+            softGlow = 0.24f, vignette = 0.22f, grain = 0.16f,
+            secondaryCategories = setOf(FilterCategory.AESTHETIC),
+            previewColor = Color(0xFFE04875)
+        ),
+        FilmFilterSpec(
+            id = "cobalt_night",
+            name = "Cobalt Night",
+            category = FilterCategory.FUJI_Y2K,
+            stockLabel = "NITE 3200",
+            colorMatrix = buildMatrix(contrast = 1.26f, brightness = -6f, saturation = 1.14f, rScale = 0.86f, gScale = 0.96f, bScale = 1.24f, rOffset = -6f, gOffset = 0f, bOffset = 18f),
+            vignette = 0.30f, grain = 0.24f, crushedBlacks = 0.24f, splitCoolBoost = 0.32f,
+            secondaryCategories = setOf(FilterCategory.PRO_CAMERA),
+            previewColor = Color(0xFF2B52A3)
+        ),
+        // ─── Signature Camera Body Stocks (Kodak · Polaroid · Fujifilm) ───
+        FilmFilterSpec(
+            id = "kodak_colorplus_200",
+            name = "Kodak ColorPlus 200",
+            category = FilterCategory.FILM,
+            stockLabel = "COLORPLUS 200",
+            colorMatrix = buildMatrix(contrast = 1.12f, brightness = 4f, saturation = 1.18f, rScale = 1.14f, gScale = 1.03f, bScale = 0.84f, rOffset = 12f, gOffset = 3f, bOffset = -9f),
+            grain = 0.22f, vignette = 0.16f, splitWarmthBoost = 0.24f, highlightRolloff = 0.20f, halation = 0.12f, skinSafe = true,
+            secondaryCategories = setOf(FilterCategory.VINTAGE),
+            previewColor = Color(0xFFD93E2F)
+        ),
+        FilmFilterSpec(
+            id = "kodak_ultramax_400",
+            name = "Kodak UltraMax 400",
+            category = FilterCategory.FILM,
+            stockLabel = "ULTRAMAX 400",
+            colorMatrix = buildMatrix(contrast = 1.18f, brightness = 2f, saturation = 1.24f, rScale = 1.09f, gScale = 1.01f, bScale = 1.08f, rOffset = 6f, gOffset = 1f, bOffset = 6f),
+            grain = 0.28f, vignette = 0.18f, vibranceBoost = 0.26f, splitCoolBoost = 0.18f, crushedBlacks = 0.14f, highlightRolloff = 0.16f, halation = 0.14f,
+            secondaryCategories = setOf(FilterCategory.LIFESTYLE),
+            previewColor = Color(0xFF2F84D6)
+        ),
+        FilmFilterSpec(
+            id = "kodak_ektar_100",
+            name = "Kodak Ektar 100",
+            category = FilterCategory.FILM,
+            stockLabel = "EKTAR 100",
+            colorMatrix = buildMatrix(contrast = 1.22f, brightness = 0f, saturation = 1.34f, rScale = 1.12f, gScale = 1.00f, bScale = 1.04f, rOffset = 6f, gOffset = -1f, bOffset = 3f),
+            grain = 0.08f, clarityBoost = 0.26f, vibranceBoost = 0.28f, crushedBlacks = 0.18f, highlightRolloff = 0.18f, sharpnessBoost = 0.22f,
+            secondaryCategories = setOf(FilterCategory.PRO_CAMERA),
+            previewColor = Color(0xFF2D2B29)
+        ),
+        FilmFilterSpec(
+            id = "polaroid_classic",
+            name = "Polaroid Classic",
+            category = FilterCategory.VINTAGE,
+            stockLabel = "P-CLASSIC",
+            colorMatrix = buildMatrix(contrast = 0.96f, brightness = 7f, saturation = 0.94f, rScale = 1.06f, gScale = 1.03f, bScale = 0.90f, rOffset = 9f, gOffset = 7f, bOffset = -3f, sepia = 0.10f),
+            fade = 0.16f, grain = 0.18f, vignette = 0.20f, softGlow = 0.14f, shadowToneLift = 0.26f, highlightRolloff = 0.28f, splitWarmthBoost = 0.14f, skinSafe = true,
+            secondaryCategories = setOf(FilterCategory.AESTHETIC),
+            previewColor = Color(0xFFE7D3B4)
+        ),
+        FilmFilterSpec(
+            id = "polaroid_bw",
+            name = "Polaroid B&W",
+            category = FilterCategory.BW,
+            stockLabel = "P-600 B&W",
+            colorMatrix = buildMatrix(contrast = 1.12f, brightness = 6f, saturation = 0.02f, rScale = 1.04f, gScale = 1.02f, bScale = 0.96f, rOffset = 5f, gOffset = 4f, bOffset = 2f),
+            fade = 0.18f, grain = 0.24f, vignette = 0.24f, softGlow = 0.10f, shadowToneLift = 0.24f, highlightRolloff = 0.22f,
+            secondaryCategories = setOf(FilterCategory.VINTAGE),
+            previewColor = Color(0xFF8F8C88)
+        ),
+        FilmFilterSpec(
+            id = "polaroid_retro",
+            name = "Polaroid Retro",
+            category = FilterCategory.VINTAGE,
+            stockLabel = "P-RETRO",
+            colorMatrix = buildMatrix(contrast = 1.02f, brightness = 4f, saturation = 0.92f, rScale = 1.16f, gScale = 1.02f, bScale = 0.78f, rOffset = 15f, gOffset = 6f, bOffset = -11f, sepia = 0.24f),
+            fade = 0.22f, grain = 0.26f, vignette = 0.30f, lightLeak = 0.22f, splitWarmthBoost = 0.28f, shadowToneLift = 0.20f, halation = 0.18f,
+            previewColor = Color(0xFFDA8A4E)
+        ),
+        FilmFilterSpec(
+            id = "polaroid_faded",
+            name = "Polaroid Faded",
+            category = FilterCategory.AESTHETIC,
+            stockLabel = "P-FADED",
+            colorMatrix = buildMatrix(contrast = 0.84f, brightness = 12f, saturation = 0.76f, rScale = 1.05f, gScale = 1.04f, bScale = 0.94f, rOffset = 10f, gOffset = 9f, bOffset = 3f, sepia = 0.12f),
+            fade = 0.32f, grain = 0.20f, vignette = 0.16f, softGlow = 0.18f, shadowToneLift = 0.38f, highlightRolloff = 0.30f, skinSafe = true,
+            secondaryCategories = setOf(FilterCategory.VINTAGE),
+            previewColor = Color(0xFFD7C8BE)
+        ),
+        FilmFilterSpec(
+            id = "polaroid_dreamy",
+            name = "Polaroid Dreamy",
+            category = FilterCategory.AESTHETIC,
+            stockLabel = "P-DREAMY",
+            colorMatrix = buildMatrix(contrast = 0.90f, brightness = 11f, saturation = 0.96f, rScale = 1.07f, gScale = 0.98f, bScale = 1.10f, rOffset = 11f, gOffset = 3f, bOffset = 14f),
+            fade = 0.20f, softGlow = 0.36f, lightLeak = 0.16f, halation = 0.22f, shadowToneLift = 0.22f, highlightRolloff = 0.26f, skinSafe = true,
+            previewColor = Color(0xFFBFA8DF)
+        ),
+        FilmFilterSpec(
+            id = "fujicolor_200",
+            name = "Fujicolor 200",
+            category = FilterCategory.FILM,
+            stockLabel = "FUJICOLOR 200",
+            colorMatrix = buildMatrix(contrast = 1.08f, brightness = 4f, saturation = 1.12f, rScale = 0.96f, gScale = 1.07f, bScale = 1.03f, rOffset = -3f, gOffset = 7f, bOffset = 4f),
+            grain = 0.14f, vignette = 0.12f, vibranceBoost = 0.22f, splitCoolBoost = 0.16f, highlightRolloff = 0.22f, sharpnessBoost = 0.12f, skinSafe = true,
+            secondaryCategories = setOf(FilterCategory.FUJI_Y2K),
+            previewColor = Color(0xFF285940)
+        ),
+        FilmFilterSpec(
+            id = "fujicolor_400",
+            name = "Fujicolor 400",
+            category = FilterCategory.FILM,
+            stockLabel = "SUPERIA 400",
+            colorMatrix = buildMatrix(contrast = 1.12f, brightness = 3f, saturation = 1.16f, rScale = 1.01f, gScale = 1.07f, bScale = 1.05f, rOffset = 2f, gOffset = 6f, bOffset = 5f),
+            grain = 0.20f, vignette = 0.14f, clarityBoost = 0.14f, vibranceBoost = 0.24f, splitCoolBoost = 0.14f, highlightRolloff = 0.18f, skinSafe = true,
+            secondaryCategories = setOf(FilterCategory.FUJI_Y2K),
+            previewColor = Color(0xFFE7DFD0)
+        ),
+        FilmFilterSpec(
+            id = "ilford_hp5",
+            name = "Ilford HP5",
+            category = FilterCategory.BW,
+            stockLabel = "HP5",
+            colorMatrix = buildMatrix(contrast = 1.24f, brightness = 2f, saturation = 0f),
+            grain = 0.26f, vignette = 0.20f, clarityBoost = 0.28f, crushedBlacks = 0.18f, highlightRolloff = 0.24f, sharpnessBoost = 0.20f,
+            secondaryCategories = setOf(FilterCategory.FILM),
+            previewColor = Color(0xFFDDDDD8)
         )
     )
 
@@ -1077,6 +1307,10 @@ object FilmFilters {
                 splitWarmthBoost = a.splitWarmthBoost + (b.splitWarmthBoost - a.splitWarmthBoost) * t,
                 splitCoolBoost = a.splitCoolBoost + (b.splitCoolBoost - a.splitCoolBoost) * t,
                 crushedBlacks = a.crushedBlacks + (b.crushedBlacks - a.crushedBlacks) * t,
+                highlightRolloff = a.highlightRolloff + (b.highlightRolloff - a.highlightRolloff) * t,
+                shadowToneLift = a.shadowToneLift + (b.shadowToneLift - a.shadowToneLift) * t,
+                halation = a.halation + (b.halation - a.halation) * t,
+                sharpnessBoost = a.sharpnessBoost + (b.sharpnessBoost - a.sharpnessBoost) * t,
                 skinSafe = a.skinSafe || b.skinSafe,
                 previewColor = Color(
                     red = a.previewColor.red + (b.previewColor.red - a.previewColor.red) * t,

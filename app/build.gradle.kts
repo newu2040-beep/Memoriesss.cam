@@ -16,8 +16,8 @@ android {
     applicationId = "com.memoriesss.camera"
     minSdk = 24
     targetSdk = 37
-    versionCode = 6
-    versionName = "3.0-aestheticplay"
+    versionCode = 7
+    versionName = "4.1-openeyes"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

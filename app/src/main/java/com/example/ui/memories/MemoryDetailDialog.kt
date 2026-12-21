@@ -74,6 +74,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.net.Uri
+import android.widget.VideoView
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.material.icons.outlined.Replay
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -126,6 +134,7 @@ fun MemoryDetailOverlay(
         }
     }
 
+    val isVideo = memory.mediaType == "video" && File(memory.originalPath).exists()
     val exif = remember(memory.originalPath) { viewModel.repository.readExif(memory.originalPath) }
     val basePath = if (showOriginal && File(memory.originalPath).exists()) memory.originalPath else memory.editedPath
     val displayPath = if (!showOriginal && playMotion && motionFrames.size >= 2) {
@@ -178,131 +187,161 @@ fun MemoryDetailOverlay(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(styleSpec.cardCorner))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable { showZoomLightbox = true }
-                ) {
-                    Image(
-                        painter = rememberAsyncImagePainter(File(displayPath)),
-                        contentDescription = memory.caption.ifBlank { "Instant memory photo" },
-                        contentScale = ContentScale.FillWidth,
-                        modifier = Modifier.fillMaxWidth()
+                if (isVideo) {
+                    CinemaVideoPlayerCard(
+                        videoPath = memory.originalPath,
+                        aspectSummary = memory.aspectRatio,
+                        cardCorner = styleSpec.cardCorner
                     )
-                    if (motionFrames.size >= 2) {
-                        Surface(
-                            onClick = { playMotion = !playMotion },
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, if (playMotion) Color(0xFF60D394) else Color.White.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(12.dp)
-                                .minimumInteractiveComponentSize()
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (playMotion) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                                    contentDescription = "Toggle Motioncore playback",
-                                    tint = if (playMotion) Color(0xFF60D394) else Color.White,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = if (playMotion) "MOTIONCORE" else "LIVE OFF",
-                                    color = Color.White,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            onClick = { showZoomLightbox = true },
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.68f),
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            ) {
-                                Icon(Icons.Outlined.ZoomIn, contentDescription = "Pinch zoom", tint = Color.White, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Zoom", color = Color.White, fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Surface(
-                            onClick = { showOriginal = !showOriginal },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.inverseSurface,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Text(
-                                text = if (showOriginal) "Original" else "Edited",
-                                color = MaterialTheme.colorScheme.inverseOnSurface,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                }
 
-                // Quick actions (M3 Expressive filled pills)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            onDismiss()
-                            viewModel.loadMemoryIntoStudio(memory)
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier.weight(1f).height(48.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Button(
+                            onClick = { viewModel.exportVideoMemoryToGallery(memory) },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f).height(48.dp).testTag("detail_export_video_button")
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Save MP4 to Movies")
+                        }
+                        FilledTonalButton(
+                            onClick = { viewModel.repository.mediaStorage.shareVideo(memory.originalPath, memory.caption) },
+                            shape = CircleShape,
+                            modifier = Modifier.height(48.dp).testTag("detail_share_video_button")
+                        ) {
+                            Icon(Icons.Outlined.Share, contentDescription = "Share video")
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(styleSpec.cardCorner))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable { showZoomLightbox = true }
+                    ) {
+                        Image(
+                            painter = rememberAsyncImagePainter(File(displayPath)),
+                            contentDescription = memory.caption.ifBlank { "Instant memory photo" },
+                            contentScale = ContentScale.FillWidth,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (motionFrames.size >= 2) {
+                            Surface(
+                                onClick = { playMotion = !playMotion },
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, if (playMotion) Color(0xFF60D394) else Color.White.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(12.dp)
+                                    .minimumInteractiveComponentSize()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (playMotion) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                        contentDescription = "Toggle Motioncore playback",
+                                        tint = if (playMotion) Color(0xFF60D394) else Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (playMotion) "MOTIONCORE" else "LIVE OFF",
+                                        color = Color.White,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                onClick = { showZoomLightbox = true },
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.68f),
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Icon(Icons.Outlined.ZoomIn, contentDescription = "Pinch zoom", tint = Color.White, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Zoom", color = Color.White, fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Surface(
+                                onClick = { showOriginal = !showOriginal },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.inverseSurface,
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Text(
+                                    text = if (showOriginal) "Original" else "Edited",
+                                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Quick actions (M3 Expressive filled pills)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                onDismiss()
+                                viewModel.loadMemoryIntoStudio(memory)
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Edit in Studio")
+                        }
+                        FilledTonalButton(
+                            onClick = { viewModel.repository.mediaStorage.sharePhoto(displayPath, memory.caption) },
+                            shape = CircleShape,
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(Icons.Outlined.Share, contentDescription = "Share")
+                        }
+                        FilledTonalButton(
+                            onClick = { viewModel.exportMemoryToGallery(memory, original = showOriginal, frameless = false) },
+                            shape = CircleShape,
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = "Export to Gallery")
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = { viewModel.exportMemoryToGallery(memory, original = false, frameless = true) },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("detail_export_frameless_button")
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Edit in Studio")
+                        Text("Export Without Frame (Full Photo)")
                     }
-                    FilledTonalButton(
-                        onClick = { viewModel.repository.mediaStorage.sharePhoto(displayPath, memory.caption) },
-                        shape = CircleShape,
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Icon(Icons.Outlined.Share, contentDescription = "Share")
-                    }
-                    FilledTonalButton(
-                        onClick = { viewModel.exportMemoryToGallery(memory, original = showOriginal, frameless = false) },
-                        shape = CircleShape,
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Icon(Icons.Outlined.Download, contentDescription = "Export to Gallery")
-                    }
-                }
-                FilledTonalButton(
-                    onClick = { viewModel.exportMemoryToGallery(memory, original = false, frameless = true) },
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("detail_export_frameless_button")
-                ) {
-                    Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Export Without Frame (Full Photo)")
                 }
 
                 // Direct Social Share row
@@ -312,11 +351,14 @@ fun MemoryDetailOverlay(
                 ) {
                     items(SocialPlatform.entries, key = { it.name }) { platform ->
                         Surface(
-                            onClick = { viewModel.shareToSocial(displayPath, memory.caption, platform) },
+                            onClick = {
+                                val targetPath = if (isVideo) memory.originalPath else displayPath
+                                viewModel.shareToSocial(targetPath, memory.caption, platform)
+                            },
                             shape = CircleShape,
                             tonalElevation = 0.dp,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.minimumInteractiveComponentSize().height(44.dp)
                         ) {
                             Row(
@@ -524,6 +566,163 @@ fun MemoryDetailOverlay(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CinemaVideoPlayerCard(
+    videoPath: String,
+    aspectSummary: String,
+    cardCorner: androidx.compose.ui.unit.Dp
+) {
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    var isPlaying by remember(videoPath) { mutableStateOf(true) }
+    var positionMs by remember(videoPath) { mutableLongStateOf(0L) }
+    var durationMs by remember(videoPath) { mutableLongStateOf(0L) }
+
+    LaunchedEffect(videoViewRef, isPlaying) {
+        val vv = videoViewRef ?: return@LaunchedEffect
+        while (true) {
+            runCatching {
+                positionMs = vv.currentPosition.toLong()
+                if (vv.duration > 0) durationMs = vv.duration.toLong()
+                if (!vv.isPlaying && isPlaying && durationMs > 0 && positionMs >= durationMs - 150) {
+                    isPlaying = false
+                }
+            }
+            delay(250L)
+        }
+    }
+
+    DisposableEffect(videoPath) {
+        onDispose {
+            runCatching { videoViewRef?.stopPlayback() }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(4f / 3f)
+            .clip(RoundedCornerShape(cardCorner))
+            .background(Color.Black)
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                VideoView(ctx).apply {
+                    videoViewRef = this
+                    setVideoURI(Uri.fromFile(File(videoPath)))
+                    setOnPreparedListener { mp ->
+                        mp.isLooping = true
+                        durationMs = mp.duration.toLong()
+                        start()
+                        isPlaying = true
+                    }
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .align(Alignment.Center)
+                .clickable {
+                    val vv = videoViewRef ?: return@clickable
+                    if (vv.isPlaying) {
+                        vv.pause()
+                        isPlaying = false
+                    } else {
+                        vv.start()
+                        isPlaying = true
+                    }
+                }
+        )
+
+        Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.68f),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Icon(Icons.Outlined.Videocam, contentDescription = null, tint = Color(0xFFFF5A4F), modifier = Modifier.size(14.dp))
+                Text(
+                    text = aspectSummary.ifBlank { "CINEMA MP4" },
+                    color = Color.White,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    onClick = {
+                        val vv = videoViewRef ?: return@Surface
+                        if (vv.isPlaying) {
+                            vv.pause()
+                            isPlaying = false
+                        } else {
+                            vv.start()
+                            isPlaying = true
+                        }
+                    },
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.16f),
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Box(Modifier.padding(8.dp), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause video" else "Play video",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Surface(
+                    onClick = {
+                        val vv = videoViewRef ?: return@Surface
+                        vv.seekTo(0)
+                        vv.start()
+                        isPlaying = true
+                    },
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.16f),
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Box(Modifier.padding(8.dp), contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Outlined.Replay,
+                            contentDescription = "Replay video",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+            val posSec = (positionMs / 1000L).coerceAtLeast(0L)
+            val durSec = (durationMs / 1000L).coerceAtLeast(0L)
+            Text(
+                text = String.format(Locale.US, "%d:%02d / %d:%02d", posSec / 60L, posSec % 60L, durSec / 60L, durSec % 60L),
+                fontFamily = JetBrainsMonoFontFamily,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
         }
     }
 }

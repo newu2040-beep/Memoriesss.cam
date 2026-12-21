@@ -131,6 +131,18 @@ object ImageProcessor {
 
         var current = output
 
+        // Lossless 3D LUT pass (matches real-time OpenGL ES 3.0 sampler3D camera viewfinder)
+        if (adjustments.lutFilePath.isNotBlank() && adjustments.lutIntensity > 0.001f) {
+            val lut = RealTimeLut3D.loadFromFile(adjustments.lutFilePath)
+            if (lut != null) {
+                val graded = lut.applyToBitmap(current, adjustments.lutIntensity)
+                if (graded !== current) {
+                    if (current !== source && !current.isRecycled) current.recycle()
+                    current = graded
+                }
+            }
+        }
+
         val filterSpec = FilmFilters.byId(adjustments.filterId)
 
         // Pixel-level tone curve, highlights/shadows, warm/cool HSL saturation, split-toning, crushed blacks & skin-safe vibrance
@@ -144,9 +156,12 @@ object ImageProcessor {
         val effSplitWarm = (adjustments.splitWarmth + filterSpec.splitWarmthBoost * adjustments.filterIntensity).coerceIn(0f, 1f)
         val effSplitCool = (adjustments.splitCool + filterSpec.splitCoolBoost * adjustments.filterIntensity).coerceIn(0f, 1f)
         val effCrushedBlacks = (filterSpec.crushedBlacks * adjustments.filterIntensity).coerceIn(0f, 1f)
+        val effHighlightRolloff = (filterSpec.highlightRolloff * adjustments.filterIntensity).coerceIn(0f, 1f)
+        val effShadowLift = (filterSpec.shadowToneLift * adjustments.filterIntensity).coerceIn(0f, 1f)
         val effVibrance = (filterSpec.vibranceBoost * adjustments.filterIntensity).coerceIn(0f, 1f)
         val needsSplitTone = effSplitWarm > 0.02f || effSplitCool > 0.02f
-        val needsFilterTone = effCrushedBlacks > 0.02f || effVibrance > 0.02f || filterSpec.skinSafe
+        val needsFilterTone = effCrushedBlacks > 0.02f || effHighlightRolloff > 0.02f ||
+            effShadowLift > 0.02f || effVibrance > 0.02f || filterSpec.skinSafe
 
         if (needsCurve || needsHS || needsWarmCool || needsSplitTone || needsFilterTone) {
             current = applyPixelToneAdjustments(
@@ -159,9 +174,16 @@ object ImageProcessor {
                 effSplitWarm = effSplitWarm,
                 effSplitCool = effSplitCool,
                 crushedBlacks = effCrushedBlacks,
+                highlightRolloff = effHighlightRolloff,
+                shadowToneLift = effShadowLift,
                 vibranceBoost = effVibrance,
                 skinSafe = filterSpec.skinSafe
             )
+        }
+
+        // Optical Portrait depth-of-field bokeh (sharp center subject, creamy background blur)
+        if (adjustments.portraitBlur > 0.02f) {
+            current = applyPortraitDepthBokeh(current, adjustments.portraitBlur)
         }
 
         // Blur
@@ -171,7 +193,9 @@ object ImageProcessor {
         }
 
         // Sharpness & local clarity micro-contrast
-        val effSharpness = (adjustments.sharpness + filterSpec.clarityBoost * adjustments.filterIntensity * 0.42f).coerceIn(0f, 1f)
+        val effSharpness = (adjustments.sharpness +
+            filterSpec.clarityBoost * adjustments.filterIntensity * 0.42f +
+            filterSpec.sharpnessBoost * adjustments.filterIntensity * 0.55f).coerceIn(0f, 1f)
         if (effSharpness > 0.03f) {
             current = applySharpness(current, effSharpness)
         }
@@ -190,8 +214,8 @@ object ImageProcessor {
         }
 
         // Warm film halation bloom around bright highlights
-        if (adjustments.halation > 0.03f) {
-            val hal = adjustments.halation.coerceIn(0f, 1f)
+        val effHalation = max(adjustments.halation, filterSpec.halation * adjustments.filterIntensity).coerceIn(0f, 1f)
+        if (effHalation > 0.03f) {
             val halCanvas = Canvas(current)
             val tiny = Bitmap.createScaledBitmap(current, max(14, w / 12), max(14, h / 12), true)
             val halMatrix = ColorMatrix(
@@ -204,7 +228,7 @@ object ImageProcessor {
             )
             val halPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 colorFilter = ColorMatrixColorFilter(halMatrix)
-                alpha = (hal * 135f).roundToInt().coerceIn(0, 150)
+                alpha = (effHalation * 135f).roundToInt().coerceIn(0, 150)
                 xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SCREEN)
             }
             halCanvas.drawBitmap(tiny, null, RectF(0f, 0f, w.toFloat(), h.toFloat()), halPaint)
@@ -862,6 +886,8 @@ object ImageProcessor {
         effSplitWarm: Float = adj.splitWarmth,
         effSplitCool: Float = adj.splitCool,
         crushedBlacks: Float = 0f,
+        highlightRolloff: Float = 0f,
+        shadowToneLift: Float = 0f,
         vibranceBoost: Float = 0f,
         skinSafe: Boolean = false
     ): Bitmap {
@@ -902,6 +928,26 @@ object ImageProcessor {
                     r = (r - crushFactor).roundToInt().coerceIn(0, 255)
                     g = (g - crushFactor).roundToInt().coerceIn(0, 255)
                     b = (b - crushFactor).roundToInt().coerceIn(0, 255)
+                }
+            }
+
+            if (shadowToneLift > 0.02f) {
+                val lum = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+                if (lum < 0.38f) {
+                    val lift = ((0.38f - lum) / 0.38f) * shadowToneLift * 24f
+                    r = (r + lift).roundToInt().coerceIn(0, 255)
+                    g = (g + lift).roundToInt().coerceIn(0, 255)
+                    b = (b + lift * 1.05f).roundToInt().coerceIn(0, 255)
+                }
+            }
+
+            if (highlightRolloff > 0.02f) {
+                val lum = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+                if (lum > 0.65f) {
+                    val compress = ((lum - 0.65f) / 0.35f) * highlightRolloff * 46f
+                    r = (r - compress * 0.85f).roundToInt().coerceIn(0, 255)
+                    g = (g - compress).roundToInt().coerceIn(0, 255)
+                    b = (b - compress * 1.08f).roundToInt().coerceIn(0, 255)
                 }
             }
 
@@ -1041,6 +1087,60 @@ object ImageProcessor {
         small.recycle()
         src.recycle()
         return blurred
+    }
+
+    private fun applyPortraitDepthBokeh(src: Bitmap, amount: Float): Bitmap {
+        val w = src.width
+        val h = src.height
+        val s = amount.coerceIn(0f, 1f)
+        val blurScale = (1f / (1f + s * 10f)).coerceIn(0.09f, 0.4f)
+        val sw = max(16, (w * blurScale).roundToInt())
+        val sh = max(16, (h * blurScale).roundToInt())
+        val small = Bitmap.createScaledBitmap(src, sw, sh, true)
+        val blurred = Bitmap.createScaledBitmap(small, w, h, true)
+        small.recycle()
+
+        val sharpPx = IntArray(w * h)
+        val blurPx = IntArray(w * h)
+        src.getPixels(sharpPx, 0, w, 0, 0, w, h)
+        blurred.getPixels(blurPx, 0, w, 0, 0, w, h)
+        blurred.recycle()
+
+        val cx = w * 0.5f
+        val cy = h * 0.44f
+        val invRx = 1f / (w * 0.34f).coerceAtLeast(1f)
+        val invRy = 1f / (h * 0.42f).coerceAtLeast(1f)
+
+        for (y in 0 until h) {
+            val dy = (y - cy) * invRy
+            val dy2 = dy * dy
+            val row = y * w
+            for (x in 0 until w) {
+                val dx = (x - cx) * invRx
+                val dist = kotlin.math.sqrt(dx * dx + dy2)
+                val tRaw = ((dist - 0.55f) / 0.72f).coerceIn(0f, 1f)
+                val blend = (tRaw * tRaw * (3f - 2f * tRaw)) * (0.45f + 0.55f * s)
+                if (blend > 0.01f) {
+                    val idx = row + x
+                    val sp = sharpPx[idx]
+                    val bp = blurPx[idx]
+                    val sr = (sp ushr 16) and 0xFF
+                    val sg = (sp ushr 8) and 0xFF
+                    val sb = sp and 0xFF
+                    val br = (bp ushr 16) and 0xFF
+                    val bg = (bp ushr 8) and 0xFF
+                    val bb = bp and 0xFF
+                    val mr = (sr + (br - sr) * blend).roundToInt().coerceIn(0, 255)
+                    val mg = (sg + (bg - sg) * blend).roundToInt().coerceIn(0, 255)
+                    val mb = (sb + (bb - sb) * blend).roundToInt().coerceIn(0, 255)
+                    sharpPx[idx] = (0xFF shl 24) or (mr shl 16) or (mg shl 8) or mb
+                }
+            }
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(sharpPx, 0, w, 0, 0, w, h)
+        src.recycle()
+        return out
     }
 
     private fun applyFilmGrain(

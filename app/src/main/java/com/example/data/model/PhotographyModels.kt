@@ -9,11 +9,43 @@ enum class FilterCategory(val label: String) {
     ELITELISCS_CLASSIC("Eliteliscs Classic"),
     ELITELISCS_STYLES("Eliteliscs Styles"),
     PRO_CAMERA("Pro Cinema"),
+    FUJI_Y2K("Fuji & Y2K"),
     VINTAGE("Vintage"),
     FILM("Film"),
     AESTHETIC("Aesthetic"),
     BW("B&W"),
     LIFESTYLE("Lifestyle")
+}
+
+enum class CameraBodyStyle(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val tagline: String
+) {
+    KODAK_VINTAGE(
+        id = "kodak_vintage",
+        title = "Kodak Vintage",
+        subtitle = "35mm Rangefinder · Stitched Leather",
+        tagline = "Cream metal, caramel leatherette & 35mm canisters"
+    ),
+    POLAROID_INSTANT(
+        id = "polaroid_instant",
+        title = "Polaroid Instant",
+        subtitle = "Rainbow Instant · Ejection Slot",
+        tagline = "Warm ivory molded shell, rainbow shutter & instant prints"
+    ),
+    FUJIFILM_CLASSIC(
+        id = "fujifilm_classic",
+        title = "Fujifilm Classic",
+        subtitle = "Champagne & Forest Green",
+        tagline = "Coffee cream metal, forest-green grip & pro mode dial"
+    );
+
+    companion object {
+        fun fromId(id: String?): CameraBodyStyle =
+            entries.find { it.id == id } ?: KODAK_VINTAGE
+    }
 }
 
 data class FilmFilterSpec(
@@ -34,6 +66,10 @@ data class FilmFilterSpec(
     val splitWarmthBoost: Float = 0f,  // 0..1 warm highlight toning
     val splitCoolBoost: Float = 0f,    // 0..1 cool shadow toning
     val crushedBlacks: Float = 0f,     // 0..1 deep shadow roll-off
+    val highlightRolloff: Float = 0f,  // 0..1 soft analog highlight shoulder
+    val shadowToneLift: Float = 0f,    // 0..1 subtle analog shadow floor lift
+    val halation: Float = 0f,          // 0..1 warm film emulsion halation
+    val sharpnessBoost: Float = 0f,    // 0..1 crisp optical edge micro-contrast
     val skinSafe: Boolean = false,     // protects skin tones from over-saturation
     val secondaryCategories: Set<FilterCategory> = emptySet(),
     val previewColor: Color = Color(0xFFD8CFC4)
@@ -81,13 +117,15 @@ enum class FrameStyle(
 }
 
 enum class CameraCaptureMode(val label: String, val badge: String) {
-    INSTANT("Instant", "PHOTO"),
+    INSTANT("Photo", "PHOTO"),
+    PORTRAIT("Portrait", "BOKEH"),
     BOOTH("Booth", "STRIP"),
     PRO("Pro", "MANUAL"),
     MICRO("Micro", "MACRO"),
     PANORAMA("Pano", "SWEEP"),
     MOTIONCORE("Motioncore", "LIVE"),
-    NIGHT("Night", "LOW LUX")
+    NIGHT("Night", "LOW LUX"),
+    VIDEO("Video", "CINEMA")
 }
 
 enum class VignetteStyle(val id: String, val label: String) {
@@ -136,19 +174,38 @@ enum class AspectRatioOption(val label: String, val ratio: Float) {
     RATIO_4_5("4:5", 4f / 5f),
     RATIO_3_4("3:4", 3f / 4f),
     RATIO_2_3("2:3", 2f / 3f),
+    RATIO_9_16("9:16", 9f / 16f),
     RATIO_4_3("4:3", 4f / 3f),
     RATIO_16_9("16:9", 16f / 9f),
+    RATIO_1_85_1("1.85:1", 1.85f),
+    RATIO_2_00_1("2.00:1", 2.00f),
     RATIO_21_9("21:9", 21f / 9f),
+    RATIO_2_35_1("2.35:1", 2.35f),
+    RATIO_2_39_1("2.39:1", 2.39f),
     CUSTOM("Custom", 4f / 5f);
 
     companion object {
         fun fromLabel(label: String): AspectRatioOption = entries.find { it.label == label } ?: RATIO_3_4
+
+        val cinemaPresets: List<AspectRatioOption> = listOf(
+            RATIO_2_39_1,
+            RATIO_2_35_1,
+            RATIO_21_9,
+            RATIO_2_00_1,
+            RATIO_1_85_1,
+            RATIO_16_9,
+            RATIO_4_3,
+            RATIO_1_1,
+            RATIO_4_5,
+            RATIO_9_16,
+            CUSTOM
+        )
     }
 }
 
 fun resolveAspectRatio(option: AspectRatioOption, customW: Int = 4, customH: Int = 5): Float {
     return if (option == AspectRatioOption.CUSTOM) {
-        (customW.coerceIn(1, 32).toFloat() / customH.coerceIn(1, 32).toFloat()).coerceIn(0.42f, 2.35f)
+        (customW.coerceIn(1, 32).toFloat() / customH.coerceIn(1, 32).toFloat()).coerceIn(0.42f, 2.50f)
     } else {
         option.ratio
     }
@@ -328,6 +385,7 @@ data class PhotoAdjustments(
     val grainSize: Float = 1f,        // 0.5..2.2
     val grainStyleId: String = GrainTextureStyle.FINE_SILVER.id,
     val blur: Float = 0f,             // 0..1
+    val portraitBlur: Float = 0f,     // 0..1 optical center-sharp bokeh depth falloff
     val clarity: Float = 0f,          // -1..1
     val vibrance: Float = 0f,         // -1..1
     val dehaze: Float = 0f,           // 0..1
@@ -384,7 +442,10 @@ data class PhotoAdjustments(
     // Motioncore Live Photo burst frames
     val motionFramePaths: List<String> = emptyList(),
     // v3.0 Aestheticplay non-destructive effect stack
-    val effectStack: List<EffectStackItem> = emptyList()
+    val effectStack: List<EffectStackItem> = emptyList(),
+    // Lossless real-time 3D LUT cube (.mlut3d binary path) applied via GPU sampler3D & CPU trilinear
+    val lutFilePath: String = "",
+    val lutIntensity: Float = 1f
 ) {
     val hasManualCrop: Boolean
         get() = cropLeft > 0.005f || cropTop > 0.005f || cropRight < 0.995f || cropBottom < 0.995f
@@ -431,6 +492,7 @@ data class PhotoAdjustments(
             put("grainSize", grainSize.toDouble())
             put("grainStyleId", grainStyleId)
             put("blur", blur.toDouble())
+            if (portraitBlur > 0.001f) put("portraitBlur", portraitBlur.toDouble())
             put("clarity", clarity.toDouble())
             put("vibrance", vibrance.toDouble())
             put("dehaze", dehaze.toDouble())
@@ -510,6 +572,10 @@ data class PhotoAdjustments(
             put("textLayers", txtArr)
             if (effectStack.isNotEmpty()) {
                 put("effectStack", EffectStackItem.listToJsonArray(effectStack))
+            }
+            if (lutFilePath.isNotBlank()) {
+                put("lutFilePath", lutFilePath)
+                put("lutIntensity", lutIntensity.toDouble())
             }
         }
         return obj.toString()
@@ -596,6 +662,7 @@ data class PhotoAdjustments(
                     grainSize = obj.optDouble("grainSize", 1.0).toFloat(),
                     grainStyleId = obj.optString("grainStyleId", GrainTextureStyle.FINE_SILVER.id),
                     blur = obj.optDouble("blur", 0.0).toFloat(),
+                    portraitBlur = obj.optDouble("portraitBlur", 0.0).toFloat().coerceIn(0f, 1f),
                     clarity = obj.optDouble("clarity", 0.0).toFloat(),
                     vibrance = obj.optDouble("vibrance", 0.0).toFloat(),
                     dehaze = obj.optDouble("dehaze", 0.0).toFloat(),
@@ -644,7 +711,9 @@ data class PhotoAdjustments(
                     overlayTextColorHex = obj.optLong("overlayTextColorHex", 0xFFFFFFFF),
                     textLayers = textLayerList,
                     motionFramePaths = motionFrames,
-                    effectStack = EffectStackItem.listFromJsonArray(obj.optJSONArray("effectStack"))
+                    effectStack = EffectStackItem.listFromJsonArray(obj.optJSONArray("effectStack")),
+                    lutFilePath = obj.optString("lutFilePath", ""),
+                    lutIntensity = obj.optDouble("lutIntensity", 1.0).toFloat().coerceIn(0f, 1f)
                 )
             } catch (_: Exception) {
                 PhotoAdjustments()

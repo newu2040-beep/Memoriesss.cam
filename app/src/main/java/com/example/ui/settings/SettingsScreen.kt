@@ -85,6 +85,7 @@ import com.example.data.media.CameraSoundStyle
 import com.example.data.media.MemoriesssSoundEngine
 import com.example.data.media.PrintSoundStyle
 import com.example.data.model.AspectRatioOption
+import com.example.data.model.CameraBodyStyle
 import com.example.data.model.CameraMegapixelOption
 import com.example.data.model.ExportFormat
 import com.example.data.model.ExportQuality
@@ -125,6 +126,7 @@ fun SettingsScreen(
 ) {
     val styleSpec = MemoriesssThemeSpec
     val colors = MaterialTheme.colorScheme
+    val view = LocalView.current
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     var watermarkDraft by remember(prefs.watermarkText) { mutableStateOf(prefs.watermarkText) }
     var showSaveProfileDialog by remember { mutableStateOf(false) }
@@ -162,12 +164,101 @@ fun SettingsScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = "v3.0",
+                            text = "V4.1",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
                             color = colors.onPrimaryContainer
                         )
+                    }
+                }
+            }
+        }
+
+        // CAMERA INTERFACE DESIGN — 3 Tactile Analog Camera Bodies (Independent of App Theme)
+        item {
+            ExpressiveSectionHeader(
+                title = "CAMERA INTERFACE DESIGN",
+                badgeText = prefs.cameraBodyStyle.title
+            )
+            Spacer(Modifier.height(10.dp))
+            ExpressiveGroupedCard(index = 0, count = 1) {
+                Text("Choose your physical camera shell", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Each camera changes the entire shutter, film carousel, typography & shooting experience",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CameraBodyStyle.entries.forEach { body ->
+                        val selected = prefs.cameraBodyStyle == body
+                        val (shellBg, accent1, accent2, inkColor) = when (body) {
+                            CameraBodyStyle.KODAK_VINTAGE -> listOf(Color(0xFFEEDBBE), Color(0xFF9E2D20), Color(0xFFF3B221), Color(0xFF261E18))
+                            CameraBodyStyle.POLAROID_INSTANT -> listOf(Color(0xFFF3EDE1), Color(0xFFE53935), Color(0xFF1E88E5), Color(0xFF22201E))
+                            CameraBodyStyle.FUJIFILM_CLASSIC -> listOf(Color(0xFFEBE0CC), Color(0xFF1F4E37), Color(0xFFCBB898), Color(0xFF1D3326))
+                        }
+                        Surface(
+                            onClick = {
+                                if (prefs.hapticsEnabled) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                viewModel.setCameraBodyStyle(body, switchStarterFilm = true)
+                            },
+                            shape = RoundedCornerShape(18.dp),
+                            color = shellBg,
+                            shadowElevation = if (selected) 4.dp else 0.dp,
+                            border = BorderStroke(
+                                width = if (selected) 2.5.dp else 1.dp,
+                                color = if (selected) colors.primary else colors.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("camera_body_card_${body.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Box(Modifier.size(11.dp).clip(CircleShape).background(accent1))
+                                        Box(Modifier.size(11.dp).clip(CircleShape).background(accent2))
+                                    }
+                                    if (selected) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = colors.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(Icons.Outlined.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(12.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = body.title,
+                                    color = inkColor,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = body.tagline,
+                                    color = inkColor.copy(alpha = 0.72f),
+                                    fontSize = 10.sp,
+                                    lineHeight = 13.sp,
+                                    maxLines = 2
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -297,7 +388,23 @@ fun SettingsScreen(
                                             }
                                         }
                                     }
-                                    Spacer(Modifier.height(12.dp))
+                                    Spacer(Modifier.height(10.dp))
+                                    id.paradigmTag?.let { pTag ->
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = id.swatchPrimary.copy(alpha = 0.16f),
+                                            modifier = Modifier.padding(bottom = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = pTag,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 8.5.sp,
+                                                color = id.swatchPrimary,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                     Text(id.title, color = textInk, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1)
                                     Text(id.subtitle, color = textInk.copy(alpha = 0.72f), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2)
                                 }
@@ -967,7 +1074,7 @@ fun SettingsScreen(
                             color = colors.onPrimaryContainer
                         )
                         Text(
-                            text = "memoriesss v3.0 Aestheticplay",
+                            text = "memoriesss V4.1 OPENEYES",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 10.5.sp,
                             color = colors.onPrimaryContainer.copy(alpha = 0.82f)

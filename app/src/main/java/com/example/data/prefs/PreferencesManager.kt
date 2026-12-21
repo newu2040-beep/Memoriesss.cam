@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.media.CameraSoundStyle
 import com.example.data.media.PrintSoundStyle
 import com.example.data.model.AspectRatioOption
+import com.example.data.model.CameraBodyStyle
 import com.example.data.model.CameraMegapixelOption
 import com.example.data.model.ExportFormat
 import com.example.data.model.ExportQuality
@@ -38,6 +39,7 @@ data class UserPreferences(
     val themeId: MemoriesssThemeId = MemoriesssThemeId.SKYLIGHT,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
     val appFontStyle: AppFontStyle = AppFontStyle.THEME_DEFAULT,
+    val cameraBodyStyle: CameraBodyStyle = CameraBodyStyle.KODAK_VINTAGE,
     val silentShutter: Boolean = false,
     val cameraSoundStyle: CameraSoundStyle = CameraSoundStyle.INSTANT_SNAP,
     val printSoundEnabled: Boolean = true,
@@ -118,6 +120,7 @@ class PreferencesManager(private val context: Context) {
         val THEME_ID = stringPreferencesKey("theme_id")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val APP_FONT_STYLE = stringPreferencesKey("app_font_style")
+        val CAMERA_BODY_STYLE = stringPreferencesKey("camera_body_style")
         val SILENT_SHUTTER = booleanPreferencesKey("silent_shutter")
         val SOUND_STYLE = stringPreferencesKey("sound_style")
         val PRINT_SOUND = booleanPreferencesKey("print_sound")
@@ -164,6 +167,7 @@ class PreferencesManager(private val context: Context) {
             appFontStyle = runCatching {
                 AppFontStyle.valueOf(p[Keys.APP_FONT_STYLE] ?: AppFontStyle.THEME_DEFAULT.name)
             }.getOrDefault(AppFontStyle.THEME_DEFAULT),
+            cameraBodyStyle = CameraBodyStyle.fromId(p[Keys.CAMERA_BODY_STYLE]),
             silentShutter = p[Keys.SILENT_SHUTTER] ?: false,
             cameraSoundStyle = runCatching {
                 CameraSoundStyle.valueOf(p[Keys.SOUND_STYLE] ?: CameraSoundStyle.INSTANT_SNAP.name)
@@ -219,6 +223,7 @@ class PreferencesManager(private val context: Context) {
     suspend fun setTheme(id: MemoriesssThemeId) { context.dataStore.edit { it[Keys.THEME_ID] = id.name } }
     suspend fun setThemeMode(mode: ThemeMode) { context.dataStore.edit { it[Keys.THEME_MODE] = mode.name } }
     suspend fun setAppFontStyle(style: AppFontStyle) { context.dataStore.edit { it[Keys.APP_FONT_STYLE] = style.name } }
+    suspend fun setCameraBodyStyle(style: CameraBodyStyle) { context.dataStore.edit { it[Keys.CAMERA_BODY_STYLE] = style.id } }
     suspend fun setSilentShutter(enabled: Boolean) { context.dataStore.edit { it[Keys.SILENT_SHUTTER] = enabled } }
     suspend fun setCameraSoundStyle(style: CameraSoundStyle) { context.dataStore.edit { it[Keys.SOUND_STYLE] = style.name } }
     suspend fun setPrintSoundEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.PRINT_SOUND] = enabled } }

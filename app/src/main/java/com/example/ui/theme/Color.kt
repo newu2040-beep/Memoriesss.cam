@@ -223,3 +223,55 @@ val NeonNoirBgDark = Color(0xFF090B0E)
 val NeonNoirSurfaceDark = Color(0xFF12161D)
 val NeonNoirSurfaceVarDark = Color(0xFF1B212B)
 
+// 18. Pro Master (Fuji · Kodak · Canon · Sony pro-grade anodized body)
+val ProMasterPrimary = Color(0xFFD92626)       // Canon crimson accent
+val ProMasterPrimaryContainer = Color(0xFF3E1818)
+val ProMasterSecondary = Color(0xFFFF6B00)     // Sony Alpha orange
+val ProMasterSecondaryContainer = Color(0xFF422209)
+val ProMasterTertiary = Color(0xFF14A673)      // Fujifilm emerald green
+val ProMasterGold = Color(0xFFF2B705)          // Kodak gold metering
+val ProMasterBgLight = Color(0xFFE7E8EA)
+val ProMasterSurfaceLight = Color(0xFFF3F4F6)
+val ProMasterSurfaceVarLight = Color(0xFFD8DADF)
+val ProMasterBgDark = Color(0xFF0A0B0D)
+val ProMasterSurfaceDark = Color(0xFF131519)
+val ProMasterSurfaceVarDark = Color(0xFF1D2026)
+
+// 19. Rangefinder Classic (Brushed champagne silver, cognac leatherette & brass)
+val RangefinderPrimary = Color(0xFFB83227)     // Leica red dot
+val RangefinderPrimaryContainer = Color(0xFFF6DCD8)
+val RangefinderSecondary = Color(0xFF8C6239)   // Cognac leatherette
+val RangefinderSecondaryContainer = Color(0xFFEEDBC8)
+val RangefinderTertiary = Color(0xFFC99A3A)    // Machined brass
+val RangefinderBgLight = Color(0xFFEBE4D4)
+val RangefinderSurfaceLight = Color(0xFFF4EFE4)
+val RangefinderSurfaceVarLight = Color(0xFFDCD3BE)
+val RangefinderBgDark = Color(0xFF181410)
+val RangefinderSurfaceDark = Color(0xFF231D17)
+val RangefinderSurfaceVarDark = Color(0xFF322A22)
+
+// 20. Neumorphic Soft (Dual-shadow porcelain clay & soft slate)
+val NeumorphicPrimary = Color(0xFF536DFE)
+val NeumorphicPrimaryContainer = Color(0xFFDDE3FF)
+val NeumorphicSecondary = Color(0xFFEC5E87)
+val NeumorphicSecondaryContainer = Color(0xFFFFDCE6)
+val NeumorphicTertiary = Color(0xFF26A69A)
+val NeumorphicBgLight = Color(0xFFE6EAF0)
+val NeumorphicSurfaceLight = Color(0xFFE6EAF0)
+val NeumorphicSurfaceVarLight = Color(0xFFD8DFE8)
+val NeumorphicBgDark = Color(0xFF1F2329)
+val NeumorphicSurfaceDark = Color(0xFF1F2329)
+val NeumorphicSurfaceVarDark = Color(0xFF282D35)
+
+// 21. Retro Camcorder (90s VCR cream, phosphor amber, VHS orange & acid teal)
+val RetroPrimary = Color(0xFFFF5A1F)           // VHS record orange
+val RetroPrimaryContainer = Color(0xFFFFD8C8)
+val RetroSecondary = Color(0xFF00998C)         // Y2K CRT teal
+val RetroSecondaryContainer = Color(0xFFBEF2EC)
+val RetroTertiary = Color(0xFFF5B700)          // Camcorder OSD amber
+val RetroBgLight = Color(0xFFF3EBD3)
+val RetroSurfaceLight = Color(0xFFFBF5E4)
+val RetroSurfaceVarLight = Color(0xFFE5DAC0)
+val RetroBgDark = Color(0xFF141310)
+val RetroSurfaceDark = Color(0xFF1F1D18)
+val RetroSurfaceVarDark = Color(0xFF2E2B22)

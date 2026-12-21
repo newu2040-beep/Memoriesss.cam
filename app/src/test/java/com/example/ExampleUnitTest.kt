@@ -3,6 +3,7 @@ package com.example
 import com.example.data.media.CameraSoundStyle
 import com.example.data.media.PrintSoundStyle
 import com.example.data.model.AspectRatioOption
+import com.example.data.model.CameraBodyStyle
 import com.example.data.model.CameraCaptureMode
 import com.example.data.model.CameraMegapixelOption
 import com.example.data.model.CaptionFontOption
@@ -152,8 +153,9 @@ class ExampleUnitTest {
         )
 
         val proFilters = FilmFilters.byCategory(FilterCategory.PRO_CAMERA)
-        assertEquals(14, proFilters.size)
-        assertEquals(100, FilmFilters.all.size)
+        assertEquals(19, proFilters.size)
+        assertEquals(14, FilmFilters.byCategory(FilterCategory.FUJI_Y2K).size)
+        assertEquals(123, FilmFilters.all.size)
         assertTrue(UserPreferences().showZoomOverlay)
 
         assertTrue(FilmFilters.byCategory(FilterCategory.BW).any { it.id == "noir" })
@@ -164,11 +166,13 @@ class ExampleUnitTest {
         assertEquals(6, VignetteStyle.entries.size)
         assertEquals(6, DustStyle.entries.size)
         assertEquals(8, PrinterEffectStyle.entries.size)
-        assertEquals(7, CameraCaptureMode.entries.size)
-        assertTrue(CameraSoundStyle.entries.size >= 18)
+        assertEquals(9, CameraCaptureMode.entries.size)
+        assertEquals(3, CameraBodyStyle.entries.size)
+        assertTrue(CameraSoundStyle.entries.size >= 23)
         assertTrue(PrintSoundStyle.entries.size >= 14)
-        assertEquals(17, MemoriesssThemeId.entries.size)
+        assertEquals(21, MemoriesssThemeId.entries.size)
         assertTrue(MemoriesssThemeId.NEON_NOIR.isDarkSwatch)
+        assertTrue(MemoriesssThemeId.PRO_MASTER.isDarkSwatch)
         assertFalse(MemoriesssThemeId.OCEAN_GLOW.isDarkSwatch)
         assertEquals(12, CaptionFontOption.entries.size)
     }
@@ -414,5 +418,228 @@ class ExampleUnitTest {
         stacked.recycle()
         src.recycle()
     }
-}
 
+    @Test
+    fun realTimeLut3D_parseCube_preservesNonLinearTransformsAndMidpointTrilinear() {
+        // Non-linear 2x2x2 cube that swaps G/B and inverts R at highlights (impossible for any 4x5 matrix)
+        val cubeText = """
+            TITLE "NonLinear Twist"
+            LUT_3D_SIZE 2
+            DOMAIN_MIN 0.0 0.0 0.0
+            DOMAIN_MAX 1.0 1.0 1.0
+            0.0 0.0 0.0
+            1.0 0.0 0.0
+            0.0 0.0 1.0
+            0.8 0.2 1.0
+            0.0 1.0 0.0
+            0.2 1.0 0.0
+            0.0 1.0 1.0
+            0.5 0.9 0.7
+        """.trimIndent()
+        val lut = com.example.processing.RealTimeLut3D.parseText("twist.cube", cubeText)
+        assertTrue(lut != null)
+        lut!!
+        assertEquals("NonLinear Twist", lut.name)
+        assertEquals("CUBE 2³", lut.formatLabel)
+        assertEquals(2, lut.size)
+
+        val out = FloatArray(3)
+        // Corner (0, 1, 0) -> (0.0, 0.0, 1.0)
+        lut.sampleTrilinear(0f, 1f, 0f, out)
+        assertEquals(0.0f, out[0], 0.001f)
+        assertEquals(0.0f, out[1], 0.001f)
+        assertEquals(1.0f, out[2], 0.001f)
+
+        // Corner (1, 1, 1) -> (0.5, 0.9, 0.7)
+        lut.sampleTrilinear(1f, 1f, 1f, out)
+        assertEquals(0.5f, out[0], 0.001f)
+        assertEquals(0.9f, out[1], 0.001f)
+        assertEquals(0.7f, out[2], 0.001f)
+
+        // Midpoint along R at (0.5, 1, 0) between (0,0,1) and (0.8,0.2,1) -> (0.4, 0.1, 1.0)
+        lut.sampleTrilinear(0.5f, 1f, 0f, out)
+        assertEquals(0.4f, out[0], 0.001f)
+        assertEquals(0.1f, out[1], 0.001f)
+        assertEquals(1.0f, out[2], 0.001f)
+    }
+
+    @Test
+    fun realTimeLut3D_parse3dl_reordersBFastestAndNormalizes12Bit() {
+        // 2x2x2 .3dl in B-fastest order (r,g,b): 000, 001, 010, 011, 100, 101, 110, 111
+        val dlText = """
+            0 0 0
+            0 0 4095
+            0 4095 0
+            0 4095 4095
+            4095 0 0
+            4095 0 2048
+            2048 4095 0
+            4095 4095 4095
+        """.trimIndent()
+        val lut = com.example.processing.RealTimeLut3D.parseText("twelve_bit.3dl", dlText)
+        assertTrue(lut != null)
+        lut!!
+        assertEquals("3DL 2³", lut.formatLabel)
+        val out = FloatArray(3)
+        // (1, 0, 1) -> (1.0, 0.0, ~0.5)
+        lut.sampleTrilinear(1f, 0f, 1f, out)
+        assertEquals(1.0f, out[0], 0.002f)
+        assertEquals(0.0f, out[1], 0.002f)
+        assertEquals(2048f / 4095f, out[2], 0.002f)
+        // (1, 1, 0) -> (~0.5, 1.0, 0.0)
+        lut.sampleTrilinear(1f, 1f, 0f, out)
+        assertEquals(2048f / 4095f, out[0], 0.002f)
+        assertEquals(1.0f, out[1], 0.002f)
+        assertEquals(0.0f, out[2], 0.002f)
+    }
+
+    @Test
+    fun realTimeLut3D_binaryRoundTrip_and_bitmapApply_matchExactly() {
+        val cube = com.example.processing.RealTimeLut3D.fromFilmFilter(
+            FilmFilters.byId("kodak_gold"),
+            PhotoAdjustments(filterId = "kodak_gold", filterIntensity = 0.9f),
+            size = 9
+        )
+        val tmpFile = java.io.File.createTempFile("test_lut_", ".mlut3d")
+        try {
+            cube.saveToFile(tmpFile)
+            val loaded = com.example.processing.RealTimeLut3D.loadFromFile(tmpFile.absolutePath)
+            assertTrue(loaded != null)
+            loaded!!
+            assertEquals(cube.size, loaded.size)
+            assertEquals(cube.name, loaded.name)
+            for (i in cube.data.indices step 17) {
+                assertEquals(cube.data[i], loaded.data[i], 0.0001f)
+            }
+
+            // Apply to bitmap and verify pixel modification matches sampleTrilinear
+            val bmp = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(android.graphics.Color.rgb(120, 140, 160))
+            val outBmp = loaded.applyToBitmap(bmp, 1f)
+            val px = outBmp.getPixel(1, 1)
+            val expected = FloatArray(3)
+            loaded.sampleTrilinear(120f / 255f, 140f / 255f, 160f / 255f, expected)
+            assertEquals((expected[0] * 255f + 0.5f).toInt(), (px ushr 16) and 0xFF)
+            assertEquals((expected[1] * 255f + 0.5f).toInt(), (px ushr 8) and 0xFF)
+            assertEquals((expected[2] * 255f + 0.5f).toInt(), px and 0xFF)
+            bmp.recycle()
+            outBmp.recycle()
+        } finally {
+            tmpFile.delete()
+        }
+    }
+
+    @Test
+    fun photoAdjustments_jsonRoundTrip_preservesLutFilePathAndIntensity() {
+        val adj = PhotoAdjustments(
+            filterId = "original",
+            lutFilePath = "/data/user/0/com.memoriesss.camera/files/luts/lut_abc123.mlut3d",
+            lutIntensity = 0.72f
+        )
+        val restored = PhotoAdjustments.fromJson(adj.toJson())
+        assertEquals(adj.lutFilePath, restored.lutFilePath)
+        assertEquals(0.72f, restored.lutIntensity, 0.001f)
+    }
+
+    @Test
+    fun v41OpenEyes_fujiY2kFilters_cinemaAspectRatios_and_themes_areConfigured() {
+        val fujiChrome = FilmFilters.byId("fuji_classic_chrome")
+        assertEquals("X-CHROME", fujiChrome.stockLabel)
+        assertEquals(FilterCategory.FUJI_Y2K, fujiChrome.category)
+
+        val y2kFlash = FilmFilters.byId("y2k_ccd_flash")
+        assertEquals("CCD 2003", y2kFlash.stockLabel)
+        assertEquals(FilterCategory.FUJI_Y2K, y2kFlash.category)
+
+        val openEyes = FilmFilters.byId("openeyes_emerald")
+        assertEquals("OpenEyes Emerald", openEyes.name)
+
+        // Cinema video mode & widescreen presets
+        assertTrue(CameraCaptureMode.VIDEO in CameraCaptureMode.entries)
+        assertEquals("CINEMA", CameraCaptureMode.VIDEO.badge)
+        assertEquals(1.85f, resolveAspectRatio(AspectRatioOption.RATIO_1_85_1), 0.001f)
+        assertEquals(2.00f, resolveAspectRatio(AspectRatioOption.RATIO_2_00_1), 0.001f)
+        assertEquals(2.35f, resolveAspectRatio(AspectRatioOption.RATIO_2_35_1), 0.001f)
+        assertEquals(2.39f, resolveAspectRatio(AspectRatioOption.RATIO_2_39_1), 0.001f)
+        assertTrue(AspectRatioOption.RATIO_2_39_1 in AspectRatioOption.cinemaPresets)
+
+        // Distinct UI paradigms for the V4.1 themes
+        assertEquals("PRO UI", MemoriesssThemeId.PRO_MASTER.paradigmTag)
+        assertEquals("CLASSIC UI", MemoriesssThemeId.RANGEFINDER_CLASSIC.paradigmTag)
+        assertEquals("NEUMORPHIC", MemoriesssThemeId.NEUMORPHIC_SOFT.paradigmTag)
+        assertEquals("RETRO UI", MemoriesssThemeId.RETRO_CAMCORDER.paradigmTag)
+    }
+
+    @Test
+    fun videoCapabilitiesProber_resolves16AlignedCinemaSizes_and_picksBestFpsRange() {
+        val (w239, h239) = com.example.video.VideoCapabilitiesProber.resolveTargetSize(
+            preset = com.example.video.VideoResolutionPreset.FHD_1080P,
+            aspectRatio = 2.39f,
+            maxEncWidth = 1920,
+            maxEncHeight = 1080
+        )
+        assertEquals(0, w239 % 16)
+        assertEquals(0, h239 % 16)
+        assertEquals(1920, w239)
+        assertTrue(h239 in 784..816)
+
+        val (w4kClamped, h4kClamped) = com.example.video.VideoCapabilitiesProber.resolveTargetSize(
+            preset = com.example.video.VideoResolutionPreset.UHD_4K,
+            aspectRatio = 16f / 9f,
+            maxEncWidth = 1920,
+            maxEncHeight = 1080
+        )
+        assertTrue(w4kClamped <= 1920)
+        assertTrue(h4kClamped <= 1080)
+
+        val ranges = listOf(
+            android.util.Range(15, 30),
+            android.util.Range(30, 30),
+            android.util.Range(24, 60),
+            android.util.Range(60, 60)
+        )
+        assertEquals(android.util.Range(30, 30), com.example.video.VideoCapabilitiesProber.pickBestFpsRange(ranges, 30))
+        assertEquals(android.util.Range(60, 60), com.example.video.VideoCapabilitiesProber.pickBestFpsRange(ranges, 60))
+    }
+
+    @Test
+    fun analogCameraBodies_11FilmStocks_and_portraitBlur_processDistinctImages() {
+        assertEquals(CameraBodyStyle.KODAK_VINTAGE, UserPreferences().cameraBodyStyle)
+        assertEquals(CameraBodyStyle.POLAROID_INSTANT, CameraBodyStyle.fromId("polaroid_instant"))
+        assertEquals(CameraBodyStyle.FUJIFILM_CLASSIC, CameraBodyStyle.fromId("fujifilm_classic"))
+
+        val requiredStocks = listOf(
+            "kodak_colorplus_200", "kodak_ultramax_400", "kodak_ektar_100",
+            "polaroid_classic", "polaroid_bw", "polaroid_retro", "polaroid_faded", "polaroid_dreamy",
+            "fujicolor_200", "fujicolor_400", "ilford_hp5"
+        )
+        val specs = requiredStocks.map { FilmFilters.byId(it) }
+        assertTrue(specs.all { it.id in requiredStocks })
+
+        val polaroidRetro = FilmFilters.byId("polaroid_retro")
+        val fujicolor200 = FilmFilters.byId("fujicolor_200")
+        assertTrue(polaroidRetro.lightLeak > 0f && polaroidRetro.splitWarmthBoost > 0f)
+        assertTrue(fujicolor200.vibranceBoost > 0f && fujicolor200.splitCoolBoost > 0f)
+
+        val adj = PhotoAdjustments(filterId = "polaroid_retro", portraitBlur = 0.65f)
+        val decoded = PhotoAdjustments.fromJson(adj.toJson())
+        assertEquals(0.65f, decoded.portraitBlur, 0.001f)
+
+        val src = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+        for (y in 0 until 64) {
+            for (x in 0 until 64) {
+                val edgeChecker = if ((x + y) % 4 < 2) 220 else 60
+                src.setPixel(x, y, android.graphics.Color.rgb(edgeChecker, 120, 140))
+            }
+        }
+        val processed = kotlinx.coroutines.runBlocking {
+            com.example.processing.ImageProcessor.processPhoto(src, decoded, maxDimension = 128)
+        }
+        assertEquals(64, processed.width)
+        val origCorner = src.getPixel(4, 4)
+        val outCorner = processed.getPixel(4, 4)
+        assertTrue(origCorner != outCorner)
+        src.recycle()
+        processed.recycle()
+    }
+}

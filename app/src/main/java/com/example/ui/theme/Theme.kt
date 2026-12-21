@@ -30,7 +30,8 @@ enum class MemoriesssThemeId(
     val swatchPrimary: Color,
     val swatchSecondary: Color,
     val swatchSurface: Color,
-    val isDarkSwatch: Boolean = false
+    val isDarkSwatch: Boolean = false,
+    val paradigmTag: String? = null
 ) {
     SKYLIGHT("Skylight", "Signature azure & apricot", SkylightPrimary, SkylightSecondary, SkylightBgLight),
     TANGERINE_POP("Tangerine Pop", "Sunset citrus & coral berry", TangerinePrimary, TangerineSecondary, TangerineBgLight),
@@ -48,7 +49,19 @@ enum class MemoriesssThemeId(
     OCEAN_GLOW("Ocean Glow", "Lagoon teal & reef coral", OceanPrimary, OceanSecondary, OceanBgLight),
     AMETHYST_NEON("Amethyst Neon", "Royal iris & electric magenta", AmethystPrimary, AmethystSecondary, AmethystBgLight),
     MOCHA_CREAM("Mocha Cream", "Roast cocoa & warm caramel", MochaPrimary, MochaSecondary, MochaBgLight),
-    NEON_NOIR("Neon Noir", "OLED charcoal & acid cyan", NeonNoirPrimary, NeonNoirSecondary, NeonNoirBgDark, isDarkSwatch = true)
+    NEON_NOIR("Neon Noir", "OLED charcoal & acid cyan", NeonNoirPrimary, NeonNoirSecondary, NeonNoirBgDark, isDarkSwatch = true),
+    PRO_MASTER("Pro Master", "Fuji · Kodak · Canon · Sony HUD", ProMasterPrimary, ProMasterSecondary, ProMasterBgDark, isDarkSwatch = true, paradigmTag = "PRO UI"),
+    RANGEFINDER_CLASSIC("Rangefinder", "Brass, leatherette & frame counter", RangefinderPrimary, RangefinderTertiary, RangefinderBgLight, paradigmTag = "CLASSIC UI"),
+    NEUMORPHIC_SOFT("Neumorphic", "Soft dual-shadow clay controls", NeumorphicPrimary, NeumorphicSecondary, NeumorphicBgLight, paradigmTag = "NEUMORPHIC"),
+    RETRO_CAMCORDER("Retro 90s", "CRT camcorder OSD & hard shadows", RetroPrimary, RetroSecondary, RetroBgLight, paradigmTag = "RETRO UI")
+}
+
+enum class CameraUiParadigm(val badge: String) {
+    EXPRESSIVE("M3"),
+    PRO_SYSTEM("PRO UI"),
+    CLASSIC_VINTAGE("CLASSIC UI"),
+    NEUMORPHIC_SOFT("NEUMORPHIC"),
+    RETRO_PIXEL("RETRO UI")
 }
 
 enum class ThemeMode(val label: String) {
@@ -69,7 +82,8 @@ data class MemoriesssStyleSpec(
     val displayFont: FontFamily,
     val labelFont: FontFamily,
     val polaroidDefaultBg: Color,
-    val filmAccentLabel: String
+    val filmAccentLabel: String,
+    val uiParadigm: CameraUiParadigm = CameraUiParadigm.EXPRESSIVE
 )
 
 val LocalMemoriesssStyle = staticCompositionLocalOf {
@@ -1195,6 +1209,254 @@ private fun buildColorScheme(id: MemoriesssThemeId, dark: Boolean): ColorScheme 
         invOnSurface = Color(0xFFEBF7F5),
         invPrimary = NeonNoirPrimary
     )
+
+    MemoriesssThemeId.PRO_MASTER -> if (dark) darkColorScheme(
+        primary = Color(0xFFFF4B4B),
+        onPrimary = Color.White,
+        primaryContainer = ProMasterPrimaryContainer,
+        onPrimaryContainer = Color(0xFFFFD6D6),
+        secondary = ProMasterSecondary,
+        onSecondary = Color.Black,
+        secondaryContainer = ProMasterSecondaryContainer,
+        onSecondaryContainer = Color(0xFFFFDEC2),
+        tertiary = ProMasterTertiary,
+        background = ProMasterBgDark,
+        onBackground = Color(0xFFF2F3F5),
+        surface = ProMasterSurfaceDark,
+        onSurface = Color(0xFFF2F3F5),
+        surfaceVariant = ProMasterSurfaceVarDark,
+        onSurfaceVariant = Color(0xFF9EA5B0),
+        outline = Color(0xFF3E4450),
+        outlineVariant = Color(0xFF252A32)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFF060709),
+        containerLow = Color(0xFF101216),
+        container = Color(0xFF15181E),
+        containerHigh = Color(0xFF1E222A),
+        containerHighest = Color(0xFF282D37),
+        onTertiaryColor = Color.Black,
+        tertiaryCont = Color(0xFF0C3B2A),
+        onTertiaryCont = Color(0xFFA7F3D6),
+        invSurface = Color(0xFFF2F3F5),
+        invOnSurface = Color(0xFF101216),
+        invPrimary = ProMasterGold
+    ) else lightColorScheme(
+        primary = ProMasterPrimary,
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFFFDAD8),
+        onPrimaryContainer = Color(0xFF410003),
+        secondary = Color(0xFFD95800),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFFFE1CC),
+        onSecondaryContainer = Color(0xFF451900),
+        tertiary = ProMasterTertiary,
+        background = ProMasterBgLight,
+        onBackground = Color(0xFF121316),
+        surface = ProMasterSurfaceLight,
+        onSurface = Color(0xFF121316),
+        surfaceVariant = ProMasterSurfaceVarLight,
+        onSurfaceVariant = Color(0xFF4A4F58),
+        outline = Color(0xFF9AA0AB),
+        outlineVariant = Color(0xFFCFD3DA)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFFFFFFFF),
+        containerLow = Color(0xFFF2F3F5),
+        container = Color(0xFFE7E9EC),
+        containerHigh = Color(0xFFDBDEE3),
+        containerHighest = Color(0xFFCED2D9),
+        onTertiaryColor = Color.White,
+        tertiaryCont = Color(0xFFC5F2E2),
+        onTertiaryCont = Color(0xFF063827),
+        invSurface = Color(0xFF14161A),
+        invOnSurface = Color(0xFFF2F3F5),
+        invPrimary = ProMasterGold
+    )
+
+    MemoriesssThemeId.RANGEFINDER_CLASSIC -> if (dark) darkColorScheme(
+        primary = Color(0xFFE05A4D),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFF4E1E19),
+        onPrimaryContainer = Color(0xFFFFDAD5),
+        secondary = Color(0xFFD4A373),
+        onSecondary = Color(0xFF2B1808),
+        secondaryContainer = Color(0xFF442F1E),
+        onSecondaryContainer = Color(0xFFF6DFC6),
+        tertiary = RangefinderTertiary,
+        background = RangefinderBgDark,
+        onBackground = Color(0xFFF3ECE0),
+        surface = RangefinderSurfaceDark,
+        onSurface = Color(0xFFF3ECE0),
+        surfaceVariant = RangefinderSurfaceVarDark,
+        onSurfaceVariant = Color(0xFFC2B59F),
+        outline = Color(0xFF6B5D4A),
+        outlineVariant = Color(0xFF3E3427)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFF120E0B),
+        containerLow = Color(0xFF1D1712),
+        container = Color(0xFF271F18),
+        containerHigh = Color(0xFF33291F),
+        containerHighest = Color(0xFF403428),
+        onTertiaryColor = Color(0xFF2B1F00),
+        tertiaryCont = Color(0xFF523C0C),
+        onTertiaryCont = Color(0xFFFCE29F),
+        invSurface = Color(0xFFF3ECE0),
+        invOnSurface = Color(0xFF231D17),
+        invPrimary = RangefinderTertiary
+    ) else lightColorScheme(
+        primary = RangefinderPrimary,
+        onPrimary = Color.White,
+        primaryContainer = RangefinderPrimaryContainer,
+        onPrimaryContainer = Color(0xFF450E08),
+        secondary = RangefinderSecondary,
+        onSecondary = Color.White,
+        secondaryContainer = RangefinderSecondaryContainer,
+        onSecondaryContainer = Color(0xFF3A2411),
+        tertiary = RangefinderTertiary,
+        background = RangefinderBgLight,
+        onBackground = Color(0xFF221C14),
+        surface = RangefinderSurfaceLight,
+        onSurface = Color(0xFF221C14),
+        surfaceVariant = RangefinderSurfaceVarLight,
+        onSurfaceVariant = Color(0xFF665842),
+        outline = Color(0xFFA8987D),
+        outlineVariant = Color(0xFFD1C5AE)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFFFBF8F0),
+        containerLow = Color(0xFFF4EFE4),
+        container = Color(0xFFECE4D2),
+        containerHigh = Color(0xFFE2D8C3),
+        containerHighest = Color(0xFFD7CBB2),
+        onTertiaryColor = Color(0xFF291D00),
+        tertiaryCont = Color(0xFFFAE6B4),
+        onTertiaryCont = Color(0xFF3B2A00),
+        invSurface = Color(0xFF231D17),
+        invOnSurface = Color(0xFFF4EFE4),
+        invPrimary = RangefinderTertiary
+    )
+
+    MemoriesssThemeId.NEUMORPHIC_SOFT -> if (dark) darkColorScheme(
+        primary = Color(0xFF7B90FF),
+        onPrimary = Color(0xFF0A1647),
+        primaryContainer = Color(0xFF262E48),
+        onPrimaryContainer = Color(0xFFD8E0FF),
+        secondary = Color(0xFFFF86A8),
+        onSecondary = Color(0xFF4A0A1E),
+        secondaryContainer = Color(0xFF3E2630),
+        onSecondaryContainer = Color(0xFFFFD9E4),
+        tertiary = Color(0xFF5AD2C5),
+        background = NeumorphicBgDark,
+        onBackground = Color(0xFFE6EAF0),
+        surface = NeumorphicSurfaceDark,
+        onSurface = Color(0xFFE6EAF0),
+        surfaceVariant = NeumorphicSurfaceVarDark,
+        onSurfaceVariant = Color(0xFF9EA7B6),
+        outline = Color(0xFF383E4A),
+        outlineVariant = Color(0xFF2B303A)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFF191C22),
+        containerLow = Color(0xFF1F2329),
+        container = Color(0xFF23272F),
+        containerHigh = Color(0xFF272C35),
+        containerHighest = Color(0xFF2E343E),
+        onTertiaryColor = Color(0xFF002E29),
+        tertiaryCont = Color(0xFF163834),
+        onTertiaryCont = Color(0xFFB5F2EB),
+        invSurface = Color(0xFFE6EAF0),
+        invOnSurface = Color(0xFF1F2329),
+        invPrimary = NeumorphicPrimary
+    ) else lightColorScheme(
+        primary = NeumorphicPrimary,
+        onPrimary = Color.White,
+        primaryContainer = NeumorphicPrimaryContainer,
+        onPrimaryContainer = Color(0xFF16246E),
+        secondary = NeumorphicSecondary,
+        onSecondary = Color.White,
+        secondaryContainer = NeumorphicSecondaryContainer,
+        onSecondaryContainer = Color(0xFF520C22),
+        tertiary = NeumorphicTertiary,
+        background = NeumorphicBgLight,
+        onBackground = Color(0xFF242B37),
+        surface = NeumorphicSurfaceLight,
+        onSurface = Color(0xFF242B37),
+        surfaceVariant = NeumorphicSurfaceVarLight,
+        onSurfaceVariant = Color(0xFF5C677A),
+        outline = Color(0xFFB6C0CF),
+        outlineVariant = Color(0xFFD2DAE6)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFFF0F3F8),
+        containerLow = Color(0xFFE6EAF0),
+        container = Color(0xFFE6EAF0),
+        containerHigh = Color(0xFFDDE2EB),
+        containerHighest = Color(0xFFD3DAE5),
+        onTertiaryColor = Color.White,
+        tertiaryCont = Color(0xFFC9EFEA),
+        onTertiaryCont = Color(0xFF003B35),
+        invSurface = Color(0xFF262D38),
+        invOnSurface = Color(0xFFEBF0F7),
+        invPrimary = Color(0xFF8C9EFF)
+    )
+
+    MemoriesssThemeId.RETRO_CAMCORDER -> if (dark) darkColorScheme(
+        primary = Color(0xFFFF7A45),
+        onPrimary = Color(0xFF2B0B00),
+        primaryContainer = Color(0xFF52200D),
+        onPrimaryContainer = Color(0xFFFFDBCB),
+        secondary = Color(0xFF2ED3C2),
+        onSecondary = Color(0xFF002B26),
+        secondaryContainer = Color(0xFF0E3F39),
+        onSecondaryContainer = Color(0xFFBEF2EC),
+        tertiary = RetroTertiary,
+        background = RetroBgDark,
+        onBackground = Color(0xFFF7EED4),
+        surface = RetroSurfaceDark,
+        onSurface = Color(0xFFF7EED4),
+        surfaceVariant = RetroSurfaceVarDark,
+        onSurfaceVariant = Color(0xFFC9BEA0),
+        outline = Color(0xFF7D745C),
+        outlineVariant = Color(0xFF474132)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFF0E0D0A),
+        containerLow = Color(0xFF1A1813),
+        container = Color(0xFF24211B),
+        containerHigh = Color(0xFF302C23),
+        containerHighest = Color(0xFF3D382D),
+        onTertiaryColor = Color(0xFF2B1E00),
+        tertiaryCont = Color(0xFF4D3900),
+        onTertiaryCont = Color(0xFFFFE590),
+        invSurface = Color(0xFFF7EED4),
+        invOnSurface = Color(0xFF1F1D18),
+        invPrimary = RetroPrimary
+    ) else lightColorScheme(
+        primary = RetroPrimary,
+        onPrimary = Color.White,
+        primaryContainer = RetroPrimaryContainer,
+        onPrimaryContainer = Color(0xFF4A1300),
+        secondary = RetroSecondary,
+        onSecondary = Color.White,
+        secondaryContainer = RetroSecondaryContainer,
+        onSecondaryContainer = Color(0xFF00302B),
+        tertiary = RetroTertiary,
+        background = RetroBgLight,
+        onBackground = Color(0xFF1A1710),
+        surface = RetroSurfaceLight,
+        onSurface = Color(0xFF1A1710),
+        surfaceVariant = RetroSurfaceVarLight,
+        onSurfaceVariant = Color(0xFF574F3D),
+        outline = Color(0xFF1A1710),
+        outlineVariant = Color(0xFF8E8367)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFFFFFAED),
+        containerLow = Color(0xFFFBF5E4),
+        container = Color(0xFFF2E8CE),
+        containerHigh = Color(0xFFE7DBC0),
+        containerHighest = Color(0xFFDBD0B3),
+        onTertiaryColor = Color(0xFF261C00),
+        tertiaryCont = Color(0xFFFFE9A3),
+        onTertiaryCont = Color(0xFF382800),
+        invSurface = Color(0xFF1A1710),
+        invOnSurface = Color(0xFFFBF5E4),
+        invPrimary = RetroTertiary
+    )
 }
 
 private fun buildStyleSpec(id: MemoriesssThemeId, dark: Boolean): MemoriesssStyleSpec = when (id) {
@@ -1418,6 +1680,62 @@ private fun buildStyleSpec(id: MemoriesssThemeId, dark: Boolean): MemoriesssStyl
         labelFont = JetBrainsMonoFontFamily,
         polaroidDefaultBg = Color(0xFF12161D),
         filmAccentLabel = "CYBER 1600"
+    )
+    MemoriesssThemeId.PRO_MASTER -> MemoriesssStyleSpec(
+        themeId = id,
+        cardCorner = 4.dp,
+        chipCorner = 4.dp,
+        cardBorderWidth = 1.dp,
+        shutterRingColor = ProMasterGold,
+        shutterInnerColor = ProMasterPrimary,
+        shutterAccentColor = ProMasterSecondary,
+        displayFont = SpaceGroteskFontFamily,
+        labelFont = JetBrainsMonoFontFamily,
+        polaroidDefaultBg = Color(0xFF131519),
+        filmAccentLabel = "PRO 100",
+        uiParadigm = CameraUiParadigm.PRO_SYSTEM
+    )
+    MemoriesssThemeId.RANGEFINDER_CLASSIC -> MemoriesssStyleSpec(
+        themeId = id,
+        cardCorner = 12.dp,
+        chipCorner = 8.dp,
+        cardBorderWidth = 1.5.dp,
+        shutterRingColor = RangefinderTertiary,
+        shutterInnerColor = RangefinderPrimary,
+        shutterAccentColor = RangefinderTertiary,
+        displayFont = FrauncesFontFamily,
+        labelFont = JetBrainsMonoFontFamily,
+        polaroidDefaultBg = Color(0xFFF6F1E6),
+        filmAccentLabel = "M-EXP 400",
+        uiParadigm = CameraUiParadigm.CLASSIC_VINTAGE
+    )
+    MemoriesssThemeId.NEUMORPHIC_SOFT -> MemoriesssStyleSpec(
+        themeId = id,
+        cardCorner = 24.dp,
+        chipCorner = 22.dp,
+        cardBorderWidth = 0.dp,
+        shutterRingColor = if (dark) Color(0xFF282D35) else Color(0xFFE6EAF0),
+        shutterInnerColor = if (dark) Color(0xFF7B90FF) else NeumorphicPrimary,
+        shutterAccentColor = NeumorphicSecondary,
+        displayFont = OutfitFontFamily,
+        labelFont = DmSansFontFamily,
+        polaroidDefaultBg = Color(0xFFEBF0F6),
+        filmAccentLabel = "CLAY 200",
+        uiParadigm = CameraUiParadigm.NEUMORPHIC_SOFT
+    )
+    MemoriesssThemeId.RETRO_CAMCORDER -> MemoriesssStyleSpec(
+        themeId = id,
+        cardCorner = 2.dp,
+        chipCorner = 2.dp,
+        cardBorderWidth = 2.dp,
+        shutterRingColor = RetroTertiary,
+        shutterInnerColor = RetroPrimary,
+        shutterAccentColor = RetroSecondary,
+        displayFont = UnboundedFontFamily,
+        labelFont = JetBrainsMonoFontFamily,
+        polaroidDefaultBg = Color(0xFFFBF5E4),
+        filmAccentLabel = "VHS SP",
+        uiParadigm = CameraUiParadigm.RETRO_PIXEL
     )
 }
 

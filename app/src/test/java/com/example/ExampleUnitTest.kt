@@ -167,7 +167,8 @@ class ExampleUnitTest {
         assertEquals(6, DustStyle.entries.size)
         assertEquals(8, PrinterEffectStyle.entries.size)
         assertEquals(9, CameraCaptureMode.entries.size)
-        assertEquals(3, CameraBodyStyle.entries.size)
+        assertEquals(4, CameraBodyStyle.entries.size)
+        assertEquals(CameraBodyStyle.DEFAULT_CAMERA, CameraBodyStyle.entries.last())
         assertTrue(CameraSoundStyle.entries.size >= 23)
         assertTrue(PrintSoundStyle.entries.size >= 14)
         assertEquals(21, MemoriesssThemeId.entries.size)
@@ -607,6 +608,7 @@ class ExampleUnitTest {
         assertEquals(CameraBodyStyle.KODAK_VINTAGE, UserPreferences().cameraBodyStyle)
         assertEquals(CameraBodyStyle.POLAROID_INSTANT, CameraBodyStyle.fromId("polaroid_instant"))
         assertEquals(CameraBodyStyle.FUJIFILM_CLASSIC, CameraBodyStyle.fromId("fujifilm_classic"))
+        assertEquals(CameraBodyStyle.DEFAULT_CAMERA, CameraBodyStyle.fromId("default_camera"))
 
         val requiredStocks = listOf(
             "kodak_colorplus_200", "kodak_ultramax_400", "kodak_ektar_100",

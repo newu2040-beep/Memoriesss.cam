@@ -40,6 +40,12 @@ enum class CameraBodyStyle(
         title = "Fujifilm Classic",
         subtitle = "Champagne & Forest Green",
         tagline = "Coffee cream metal, forest-green grip & pro mode dial"
+    ),
+    DEFAULT_CAMERA(
+        id = "default_camera",
+        title = "Default Camera",
+        subtitle = "Native Android CameraX · Safe Mode",
+        tagline = "Clean full-frame viewfinder & reliable hardware fallback"
     );
 
     companion object {

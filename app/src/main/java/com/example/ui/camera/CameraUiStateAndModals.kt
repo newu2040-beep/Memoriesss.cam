@@ -270,7 +270,11 @@ data class CameraShellController(
     val onOpenSettingsSheet: () -> Unit,
     val onOpenModeSheet: () -> Unit,
     val onOpenManualExposureSheet: () -> Unit,
-    val onOpenVideoSpecsSheet: () -> Unit
+    val onOpenVideoSpecsSheet: () -> Unit,
+    val cameraError: String? = null,
+    val isSafePreviewActive: Boolean = false,
+    val onRetryCamera: () -> Unit = {},
+    val onSwitchToDefaultCamera: () -> Unit = {}
 )
 
 @Composable
@@ -563,7 +567,10 @@ fun PolaroidMiniPresetCard(
                     .clip(RoundedCornerShape(2.dp))
                     .background(Color(0xFF282624))
             ) {
-                if (latestMemory != null && File(latestMemory.editedPath).exists()) {
+                val latestExists = remember(latestMemory?.editedPath) {
+                    latestMemory != null && File(latestMemory.editedPath).exists()
+                }
+                if (latestExists && latestMemory != null) {
                     val req = remember(latestMemory.editedPath) {
                         ImageRequest.Builder(context)
                             .data(File(latestMemory.editedPath))
@@ -680,8 +687,96 @@ fun LiveViewfinderStage(
                 }
             }
     ) {
-        // Real hardware GPU OpenGL CameraX feed
+        // Real hardware GPU OpenGL CameraX or Safe PreviewView feed
         ctrl.livePreviewContent(Modifier.fillMaxSize())
+
+        // In-viewfinder camera recovery overlay (never traps user outside camera shell)
+        if (ctrl.cameraError != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF141312).copy(alpha = 0.92f))
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PhotoCamera,
+                        contentDescription = null,
+                        tint = Color(0xFFF3B422),
+                        modifier = Modifier.size(30.dp)
+                    )
+                    Text(
+                        text = "Viewfinder Interrupted",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = ctrl.cameraError,
+                        color = Color.White.copy(alpha = 0.78f),
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    if (ctrl.prefs.cameraBodyStyle != CameraBodyStyle.DEFAULT_CAMERA) {
+                        Button(
+                            onClick = ctrl.onSwitchToDefaultCamera,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth(0.86f)
+                                .testTag("switch_default_camera_button")
+                        ) {
+                            Text("Use Default Camera", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = ctrl.onRetryCamera,
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("retry_camera_button")
+                        ) {
+                            Icon(Icons.Outlined.RestartAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Retry", color = Color.White)
+                        }
+                        OutlinedButton(
+                            onClick = ctrl.onImportPhoto,
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("camera_import_fallback_button")
+                        ) {
+                            Text("Import Photo", color = Color.White)
+                        }
+                    }
+                }
+            }
+        } else if (ctrl.isSafePreviewActive && ctrl.prefs.cameraBodyStyle != CameraBodyStyle.DEFAULT_CAMERA) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.52f),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = "SAFE PREVIEW",
+                    color = Color(0xFF81E6A6),
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+        }
 
         // Optional authentic Polaroid warm-edge optical leak glow when Retro/Dreamy preset is active
         if (warmLightLeakEdge) {
@@ -1365,45 +1460,62 @@ fun CameraSharedModals(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text("CAMERA BODY DESIGN", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                CameraBodyStyle.entries.forEach { body ->
-                                    val selected = ctrl.prefs.cameraBodyStyle == body
-                                    Surface(
-                                        onClick = {
-                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                            onSelectBodyStyle(body)
-                                        },
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
-                                        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant),
-                                        modifier = Modifier.weight(1f)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CameraBodyStyle.entries.chunked(2).forEach { rowBodies ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier.padding(10.dp)
-                                        ) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                val accentDots = when (body) {
-                                                    CameraBodyStyle.KODAK_VINTAGE -> listOf(Color(0xFFEEDBBE), Color(0xFF9E2D20), Color(0xFFF3B221))
-                                                    CameraBodyStyle.POLAROID_INSTANT -> listOf(Color(0xFFE53935), Color(0xFFFDD835), Color(0xFF1E88E5))
-                                                    CameraBodyStyle.FUJIFILM_CLASSIC -> listOf(Color(0xFFEFE6D5), Color(0xFF1F4E37), Color(0xFFD6C6AC))
-                                                }
-                                                accentDots.forEach { dot ->
-                                                    Box(Modifier.size(10.dp).clip(CircleShape).background(dot).border(0.5.dp, Color.Black.copy(alpha = 0.25f), CircleShape))
+                                        rowBodies.forEach { body ->
+                                            val selected = ctrl.prefs.cameraBodyStyle == body
+                                            Surface(
+                                                onClick = {
+                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                    onSelectBodyStyle(body)
+                                                },
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
+                                                border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("modal_camera_body_${body.id}")
+                                            ) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                                                ) {
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                        val accentDots = when (body) {
+                                                            CameraBodyStyle.KODAK_VINTAGE -> listOf(Color(0xFFEEDBBE), Color(0xFF9E2D20), Color(0xFFF3B221))
+                                                            CameraBodyStyle.POLAROID_INSTANT -> listOf(Color(0xFFE53935), Color(0xFFFDD835), Color(0xFF1E88E5))
+                                                            CameraBodyStyle.FUJIFILM_CLASSIC -> listOf(Color(0xFFEFE6D5), Color(0xFF1F4E37), Color(0xFFD6C6AC))
+                                                            CameraBodyStyle.DEFAULT_CAMERA -> listOf(Color(0xFF16191F), Color(0xFF81E6A6), Color(0xFFFFFFFF))
+                                                        }
+                                                        accentDots.forEach { dot ->
+                                                            Box(Modifier.size(10.dp).clip(CircleShape).background(dot).border(0.5.dp, Color.Black.copy(alpha = 0.25f), CircleShape))
+                                                        }
+                                                    }
+                                                    Spacer(Modifier.height(6.dp))
+                                                    Text(
+                                                        body.title,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        textAlign = TextAlign.Center,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        body.subtitle,
+                                                        fontSize = 9.5.sp,
+                                                        color = colors.onSurfaceVariant,
+                                                        textAlign = TextAlign.Center,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
                                                 }
                                             }
-                                            Spacer(Modifier.height(6.dp))
-                                            Text(
-                                                body.title,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                textAlign = TextAlign.Center,
-                                                maxLines = 1
-                                            )
                                         }
+                                        repeat(2 - rowBodies.size) { Spacer(Modifier.weight(1f)) }
                                     }
                                 }
                             }

@@ -2148,6 +2148,7 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
                     CameraBodyStyle.KODAK_VINTAGE -> "portra"
                     CameraBodyStyle.POLAROID_INSTANT -> "polaroid_classic"
                     CameraBodyStyle.FUJIFILM_CLASSIC -> "fujicolor_200"
+                    CameraBodyStyle.DEFAULT_CAMERA -> "original"
                 }
                 _cameraFilterId.value = starterFilter
             }

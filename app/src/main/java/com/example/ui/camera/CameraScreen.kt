@@ -8,6 +8,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.location.Geocoder
 import android.view.HapticFeedbackConstants
+import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,14 +23,11 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.compose.animation.AnimatedContent
+import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -240,19 +238,78 @@ fun CameraScreen(
 
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
     var imageCaptureRef by remember { mutableStateOf<ImageCapture?>(null) }
-    var lutViewRef by remember { mutableStateOf<LutCameraGLView?>(null) }
+    var forceSafePreview by remember { mutableStateOf(false) }
+    var glFirstFrameRendered by remember { mutableStateOf(false) }
+    var previewBindNonce by remember { mutableIntStateOf(0) }
+    val preferSafePreview = (prefs.cameraBodyStyle == CameraBodyStyle.DEFAULT_CAMERA) || forceSafePreview
 
-    DisposableEffect(lutViewRef, lifecycleOwner) {
-        val glv = lutViewRef
+    val persistentGlView = remember(context) {
+        LutCameraGLView(context).apply {
+            autoReleaseOnDetach = false
+            onGlError = { reason ->
+                if (!forceSafePreview) {
+                    forceSafePreview = true
+                    viewModel.emitMessage("Switched to Safe Preview ($reason)")
+                }
+            }
+            onFirstFrameRendered = {
+                glFirstFrameRendered = true
+            }
+            onSurfaceRecreated = {
+                glFirstFrameRendered = false
+                previewBindNonce++
+            }
+        }
+    }
+    val persistentPreviewView = remember(context) {
+        PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
+    val activeGlView: LutCameraGLView? = if (!preferSafePreview) persistentGlView else null
+
+    DisposableEffect(Unit) {
+        onDispose {
+            persistentGlView.releaseResources()
+        }
+    }
+
+    DisposableEffect(preferSafePreview, lifecycleOwner) {
+        if (!preferSafePreview && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            persistentGlView.onResume()
+            persistentGlView.requestRender()
+        }
         val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> glv?.onResume()
-                Lifecycle.Event.ON_PAUSE -> glv?.onPause()
-                else -> Unit
+            if (!preferSafePreview) {
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> {
+                        persistentGlView.onResume()
+                        persistentGlView.requestRender()
+                    }
+                    Lifecycle.Event.ON_PAUSE -> persistentGlView.onPause()
+                    else -> Unit
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (!preferSafePreview) {
+                persistentGlView.onPause()
+            }
+        }
+    }
+
+    // Watchdog: if GL texture receives zero frames within 2.6s after binding, auto-switch to Safe PreviewView
+    LaunchedEffect(hasCameraPermission, useFrontCamera, preferSafePreview, cameraError, previewBindNonce) {
+        if (!hasCameraPermission || preferSafePreview || cameraError != null) return@LaunchedEffect
+        if (glFirstFrameRendered) return@LaunchedEffect
+        delay(2600L)
+        if (!glFirstFrameRendered && cameraError == null && cameraRef != null) {
+            forceSafePreview = true
+            viewModel.emitMessage("Switched viewfinder to Safe Preview mode")
+        }
     }
 
     val extraDigitalZoom = remember(zoomRatio, hardwareCaps.maxZoom) {
@@ -288,8 +345,8 @@ fun CameraScreen(
     }
 
     // Upload genuine 3D LUT cube straight onto OpenGL ES 3.0 sampler3D texture
-    LaunchedEffect(activeLut3D, activeFilterId, activeFilterIntensity, lutViewRef) {
-        val glv = lutViewRef ?: return@LaunchedEffect
+    LaunchedEffect(activeLut3D, activeFilterId, activeFilterIntensity, activeGlView) {
+        val glv = activeGlView ?: return@LaunchedEffect
         val cube = activeLut3D ?: withContext(Dispatchers.Default) {
             RealTimeLut3D.fromFilmFilter(
                 FilmFilters.byId(activeFilterId),
@@ -303,12 +360,12 @@ fun CameraScreen(
     // Update live GPU shader uniforms (LUT + color grade + grain + film halation glow + split compare)
     LaunchedEffect(
         activeLut3D, activeLutIntensity, exposureBias, brightnessBias,
-        captureMode, proKelvin, lutSplitCompare, lutViewRef,
+        captureMode, proKelvin, lutSplitCompare, activeGlView,
         activeFilterId, activeFilterIntensity,
         gradeContrast, gradeSaturation, gradeVibrance, gradeTint,
         gradeHighlights, gradeShadows, gradeVignette, gradeGlow, gradeGrainLive, prefs.cameraGrain
     ) {
-        val glv = lutViewRef ?: return@LaunchedEffect
+        val glv = activeGlView ?: return@LaunchedEffect
         val spec = FilmFilters.byId(activeFilterId)
         val liveTempDelta = if (proKelvin != 5500) {
             ((proKelvin - 5500) / 2500f).coerceIn(-0.8f, 0.8f)
@@ -343,7 +400,7 @@ fun CameraScreen(
     // Camera2 interop: focus mode, manual ISO/shutter, video FPS, stabilization & AE/AWB lock
     LaunchedEffect(
         focusMode, manualFocusNorm, captureMode, proIso, proShutterNs, ultraSteady, zoomRatio,
-        adjustmentsLocked, videoConfig.fps, cameraRef, lutViewRef
+        adjustmentsLocked, videoConfig.fps, cameraRef, preferSafePreview
     ) {
         val cam = cameraRef ?: return@LaunchedEffect
         val c2Control = runCatching { Camera2CameraControl.from(cam.cameraControl) }.getOrNull()
@@ -403,8 +460,15 @@ fun CameraScreen(
 
         if (effectiveFocus == FocusModeOption.MACRO) {
             runCatching {
-                val glv = lutViewRef ?: return@runCatching
-                val centerPoint = glv.getMeteringPointFactory().createPoint(glv.width / 2f, glv.height / 2f)
+                val centerPoint = if (preferSafePreview) {
+                    val w = persistentPreviewView.width.coerceAtLeast(1) / 2f
+                    val h = persistentPreviewView.height.coerceAtLeast(1) / 2f
+                    persistentPreviewView.meteringPointFactory.createPoint(w, h)
+                } else {
+                    val w = persistentGlView.width.coerceAtLeast(1) / 2f
+                    val h = persistentGlView.height.coerceAtLeast(1) / 2f
+                    persistentGlView.getMeteringPointFactory().createPoint(w, h)
+                }
                 val action = FocusMeteringAction.Builder(centerPoint, FocusMeteringAction.FLAG_AF)
                     .disableAutoCancel()
                     .build()
@@ -437,75 +501,98 @@ fun CameraScreen(
         }
     }
 
-    // Bind real CameraX preview + ImageCapture + probe genuine hardware capabilities
-    LaunchedEffect(hasCameraPermission, useFrontCamera, lutViewRef) {
+    // Bind real CameraX preview + ImageCapture + probe genuine hardware capabilities with fallback ladder
+    LaunchedEffect(hasCameraPermission, useFrontCamera, preferSafePreview, previewBindNonce) {
         if (!hasCameraPermission) return@LaunchedEffect
-        val glv = lutViewRef ?: return@LaunchedEffect
+        val activeSurfaceProvider = if (preferSafePreview) {
+            persistentPreviewView.surfaceProvider
+        } else {
+            glFirstFrameRendered = false
+            persistentGlView.surfaceProvider
+        }
         try {
             val provider = context.awaitCameraProvider()
             val preview = Preview.Builder().build().also {
-                it.surfaceProvider = glv.surfaceProvider
+                it.surfaceProvider = activeSurfaceProvider
             }
             val cxFlash = when (flashMode) {
                 FlashModeOption.OFF -> ImageCapture.FLASH_MODE_OFF
                 FlashModeOption.ON -> ImageCapture.FLASH_MODE_ON
                 FlashModeOption.AUTO -> ImageCapture.FLASH_MODE_AUTO
             }
-            val imageCapture = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                .setFlashMode(cxFlash)
-                .build()
 
-            val hasBack = provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
-            val hasFront = provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
+            val hasBack = runCatching { provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrDefault(true)
+            val hasFront = runCatching { provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) }.getOrDefault(false)
             val selector = if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
             val finalSelector = when {
-                provider.hasCamera(selector) -> selector
+                runCatching { provider.hasCamera(selector) }.getOrDefault(false) -> selector
                 hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
                 hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
                 else -> {
-                    cameraError = "No camera hardware detected on this device. Import any photo to develop it instantly!"
+                    cameraError = "No camera hardware detected on this device."
                     return@LaunchedEffect
                 }
             }
 
-            provider.unbindAll()
-            val camera = provider.bindToLifecycle(lifecycleOwner, finalSelector, preview, imageCapture)
-            cameraRef = camera
-            imageCaptureRef = imageCapture
-            viewModel.probeVideoCapabilities(camera.cameraInfo)
+            runCatching { provider.unbindAll() }
 
-            val zState = camera.cameraInfo.zoomState.value
+            var boundCapture: ImageCapture? = ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .setFlashMode(cxFlash)
+                .build()
+
+            val camera = runCatching {
+                provider.bindToLifecycle(lifecycleOwner, finalSelector, preview, boundCapture)
+            }.recoverCatching {
+                runCatching { provider.unbindAll() }
+                boundCapture = ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .setFlashMode(cxFlash)
+                    .build()
+                provider.bindToLifecycle(lifecycleOwner, finalSelector, preview, boundCapture)
+            }.recoverCatching {
+                runCatching { provider.unbindAll() }
+                boundCapture = null
+                provider.bindToLifecycle(lifecycleOwner, finalSelector, preview)
+            }.getOrElse { throw it }
+
+            cameraRef = camera
+            imageCaptureRef = boundCapture
+            runCatching { viewModel.probeVideoCapabilities(camera.cameraInfo) }
+
+            val zState = runCatching { camera.cameraInfo.zoomState.value }.getOrNull()
             val minZ = zState?.minZoomRatio?.coerceIn(0.45f, 1f) ?: 1f
             val maxZ = zState?.maxZoomRatio?.coerceIn(1f, 20f) ?: 4f
-            zoomRatio = zoomRatio.coerceIn(minZ.coerceAtMost(0.5f), 100f)
+            zoomRatio = zoomRatio.coerceIn(minZ, maxZ.coerceAtLeast(minZ))
 
-            val evState = camera.cameraInfo.exposureState
+            val evState = runCatching { camera.cameraInfo.exposureState }.getOrNull()
             val c2 = runCatching { Camera2CameraInfo.from(camera.cameraInfo) }.getOrNull()
-            val capsList = c2?.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toList().orEmpty()
+            val capsList = runCatching {
+                c2?.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toList()
+            }.getOrNull().orEmpty()
             val manualCap = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in capsList
-            val isoRange = c2?.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
-            val expRange = c2?.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
-            val minFocus = c2?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
-            val videoStabModes = c2?.getCameraCharacteristic(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
-            val oisModes = c2?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+            val isoRange = runCatching { c2?.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) }.getOrNull()
+            val expRange = runCatching { c2?.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) }.getOrNull()
+            val minFocus = runCatching { c2?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) }.getOrNull() ?: 0f
+            val videoStabModes = runCatching { c2?.getCameraCharacteristic(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES) }.getOrNull()
+            val oisModes = runCatching { c2?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) }.getOrNull()
             val hasStab = (videoStabModes?.any { it != CameraCharacteristics.CONTROL_VIDEO_STABILIZATION_MODE_OFF } == true) ||
                 (oisModes?.any { it != CameraCharacteristics.LENS_OPTICAL_STABILIZATION_MODE_OFF } == true)
-            val focal = c2?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
-            val aperture = c2?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull()
+            val focal = runCatching { c2?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() }.getOrNull()
+            val aperture = runCatching { c2?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull() }.getOrNull()
             val lensDesc = buildString {
                 if (focal != null) append("${focal.roundToInt()}mm") else append(if (useFrontCamera) "Front" else "Wide")
                 if (aperture != null) append(" · f/${String.format(Locale.US, "%.1f", aperture)}")
             }
 
             hardwareCaps = CameraHardwareCaps(
-                hasFlash = camera.cameraInfo.hasFlashUnit(),
+                hasFlash = runCatching { camera.cameraInfo.hasFlashUnit() }.getOrDefault(false),
                 hasFrontCamera = hasFront,
                 hasBackCamera = hasBack,
-                isEvSupported = evState.isExposureCompensationSupported,
-                evMin = evState.exposureCompensationRange.lower,
-                evMax = evState.exposureCompensationRange.upper,
-                evStep = evState.exposureCompensationStep.toFloat(),
+                isEvSupported = evState?.isExposureCompensationSupported ?: false,
+                evMin = evState?.exposureCompensationRange?.lower ?: -6,
+                evMax = evState?.exposureCompensationRange?.upper ?: 6,
+                evStep = evState?.exposureCompensationStep?.toFloat() ?: 0.33f,
                 minZoom = minZ,
                 maxZoom = maxZ,
                 supportsManualSensor = manualCap,
@@ -519,8 +606,16 @@ fun CameraScreen(
                 lensSpecLabel = lensDesc
             )
             cameraError = null
-        } catch (_: Exception) {
-            cameraError = "Camera preview unavailable. Import a photo to try the instant film studio."
+        } catch (t: Throwable) {
+            cameraRef = null
+            imageCaptureRef = null
+            if (!preferSafePreview) {
+                forceSafePreview = true
+                viewModel.emitMessage("Switched viewfinder to Safe Preview")
+            } else {
+                val detail = t.message?.take(80)?.takeIf { it.isNotBlank() } ?: t::class.java.simpleName
+                cameraError = "Camera preview unavailable ($detail)."
+            }
         }
     }
 
@@ -742,8 +837,12 @@ fun CameraScreen(
     }
 
     fun startVideoRecording() {
-        val glv = lutViewRef ?: run {
-            viewModel.emitMessage("Camera viewfinder still warming up")
+        val glv = activeGlView ?: run {
+            if (prefs.cameraBodyStyle == CameraBodyStyle.DEFAULT_CAMERA) {
+                viewModel.emitMessage("Default Camera uses safe photo mode — switch to Kodak, Polaroid, or Fujifilm for Cinema Video")
+            } else {
+                viewModel.emitMessage("GPU LUT recorder unavailable while Safe Preview is active")
+            }
             return
         }
         val caps = videoCapabilities ?: run {
@@ -786,7 +885,7 @@ fun CameraScreen(
     fun stopVideoRecording() {
         val recorder = activeRecorder ?: return
         activeRecorder = null
-        val glv = lutViewRef
+        val glv = activeGlView
         val cfg = videoConfig
         val elapsed = videoDurationMs
         val outFile = recorder.outputFile
@@ -815,7 +914,7 @@ fun CameraScreen(
     DisposableEffect(Unit) {
         onDispose {
             activeRecorder?.let { rec ->
-                lutViewRef?.detachVideoRecorder()
+                persistentGlView.detachVideoRecorder()
                 kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { rec.stopAndFinalize() }
                 activeRecorder = null
                 viewModel.setVideoRecordingUi(false, false)
@@ -855,8 +954,8 @@ fun CameraScreen(
         }
     }
 
-    // Camera permission or hardware-unavailable fallback screen
-    if (!hasCameraPermission || cameraError != null) {
+    // Camera permission gate (runtime camera errors now render inside LiveViewfinderStage with recovery controls)
+    if (!hasCameraPermission) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -888,32 +987,30 @@ fun CameraScreen(
                     }
                     Spacer(Modifier.height(20.dp))
                     Text(
-                        text = if (cameraError != null) "Camera Unavailable" else stringResource(R.string.camera_permission_title),
+                        text = stringResource(R.string.camera_permission_title),
                         style = MaterialTheme.typography.headlineMedium,
                         color = colors.onSurface,
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = cameraError ?: stringResource(R.string.camera_permission_body),
+                        text = stringResource(R.string.camera_permission_body),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(24.dp))
-                    if (cameraError == null) {
-                        Button(
-                            onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("grant_camera_button"),
-                            shape = CircleShape
-                        ) {
-                            Text(stringResource(R.string.camera_permission_grant), fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("grant_camera_button"),
+                        shape = CircleShape
+                    ) {
+                        Text(stringResource(R.string.camera_permission_grant), fontWeight = FontWeight.Bold)
                     }
+                    Spacer(Modifier.height(10.dp))
                     FilledTonalButton(
                         onClick = {
                             photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -1000,18 +1097,29 @@ fun CameraScreen(
         hasAudioPermission = hasAudioPermission,
         batteryPercent = batteryPercent,
         livePreviewContent = { previewModifier ->
-            AndroidView(
-                factory = { ctx ->
-                    LutCameraGLView(ctx).also { lutViewRef = it }
-                },
-                onRelease = { glv ->
-                    if (lutViewRef === glv) lutViewRef = null
-                },
-                modifier = previewModifier.graphicsLayer {
-                    scaleX = smoothedZoomScale
-                    scaleY = smoothedZoomScale
-                }
-            )
+            if (preferSafePreview) {
+                AndroidView(
+                    factory = {
+                        (persistentPreviewView.parent as? ViewGroup)?.removeView(persistentPreviewView)
+                        persistentPreviewView
+                    },
+                    modifier = previewModifier.graphicsLayer {
+                        scaleX = smoothedZoomScale
+                        scaleY = smoothedZoomScale
+                    }
+                )
+            } else {
+                AndroidView(
+                    factory = {
+                        (persistentGlView.parent as? ViewGroup)?.removeView(persistentGlView)
+                        persistentGlView
+                    },
+                    modifier = previewModifier.graphicsLayer {
+                        scaleX = smoothedZoomScale
+                        scaleY = smoothedZoomScale
+                    }
+                )
+            }
         },
         onCycleFlash = {
             if (hardwareCaps.hasFlash && !useFrontCamera) {
@@ -1068,8 +1176,8 @@ fun CameraScreen(
                 delay(950)
                 if (!isUltraFocusLocked) focusTapOffset = null
             }
-            val glv = lutViewRef ?: return@CameraShellController
-            val pt = glv.getMeteringPointFactory().createPoint(offset.x, offset.y)
+            val factory = if (preferSafePreview) persistentPreviewView.meteringPointFactory else persistentGlView.getMeteringPointFactory()
+            val pt = factory.createPoint(offset.x, offset.y)
             val action = FocusMeteringAction.Builder(
                 pt,
                 FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
@@ -1083,8 +1191,8 @@ fun CameraScreen(
                 focusScale.snapTo(1.55f)
                 focusScale.animateTo(0.95f, spring(dampingRatio = 0.55f, stiffness = 360f))
             }
-            val glv = lutViewRef ?: return@CameraShellController
-            val pt = glv.getMeteringPointFactory().createPoint(offset.x, offset.y)
+            val factory = if (preferSafePreview) persistentPreviewView.meteringPointFactory else persistentGlView.getMeteringPointFactory()
+            val pt = factory.createPoint(offset.x, offset.y)
             val action = FocusMeteringAction.Builder(
                 pt,
                 FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AWB
@@ -1143,18 +1251,52 @@ fun CameraScreen(
         onOpenVideoSpecsSheet = {
             settingsSheetInitialTab = 2
             showSettingsSheet = true
+        },
+        cameraError = cameraError,
+        isSafePreviewActive = preferSafePreview,
+        onRetryCamera = {
+            cameraError = null
+            if (prefs.cameraBodyStyle != CameraBodyStyle.DEFAULT_CAMERA) {
+                forceSafePreview = false
+                glFirstFrameRendered = false
+            }
+            previewBindNonce++
+        },
+        onSwitchToDefaultCamera = {
+            cameraError = null
+            viewModel.setCameraBodyStyle(CameraBodyStyle.DEFAULT_CAMERA, switchStarterFilm = true)
+            previewBindNonce++
         }
     )
 
-    AnimatedContent(
-        targetState = prefs.cameraBodyStyle,
-        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
-        label = "cameraBodySwitch"
-    ) { bodyStyle ->
-        when (bodyStyle) {
+    val shellBlinkAlpha = remember { Animatable(0f) }
+    var lastRenderedBody by remember { mutableStateOf(prefs.cameraBodyStyle) }
+    LaunchedEffect(prefs.cameraBodyStyle) {
+        if (lastRenderedBody != prefs.cameraBodyStyle) {
+            lastRenderedBody = prefs.cameraBodyStyle
+            if (prefs.cameraBodyStyle != CameraBodyStyle.DEFAULT_CAMERA) {
+                // Allow a fresh attempt on GPU LUT preview when switching into an analog shell
+                glFirstFrameRendered = false
+            }
+            shellBlinkAlpha.snapTo(0.24f)
+            shellBlinkAlpha.animateTo(0f, tween(150))
+        }
+    }
+
+    // Non-overlapping shell render prevents two AndroidViews/GLSurfaceViews colliding on switch
+    Box(modifier = Modifier.fillMaxSize()) {
+        when (prefs.cameraBodyStyle) {
             CameraBodyStyle.KODAK_VINTAGE -> KodakVintageCameraUi(ctrl = controller, bottomBarPadding = bottomBarPadding)
             CameraBodyStyle.POLAROID_INSTANT -> PolaroidInstantCameraUi(ctrl = controller, bottomBarPadding = bottomBarPadding)
             CameraBodyStyle.FUJIFILM_CLASSIC -> FujifilmClassicCameraUi(ctrl = controller, bottomBarPadding = bottomBarPadding)
+            CameraBodyStyle.DEFAULT_CAMERA -> DefaultCameraUi(ctrl = controller, bottomBarPadding = bottomBarPadding)
+        }
+        if (shellBlinkAlpha.value > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.background.copy(alpha = shellBlinkAlpha.value))
+            )
         }
     }
 
@@ -1167,7 +1309,14 @@ fun CameraScreen(
         showModeSheet = showModeSheet,
         onDismissModeSheet = { showModeSheet = false },
         initialSettingsSection = settingsSheetInitialTab,
-        onSelectBodyStyle = { style -> viewModel.setCameraBodyStyle(style, switchStarterFilm = true) },
+        onSelectBodyStyle = { style ->
+            cameraError = null
+            if (style != CameraBodyStyle.DEFAULT_CAMERA) {
+                forceSafePreview = false
+            }
+            viewModel.setCameraBodyStyle(style, switchStarterFilm = true)
+            showSettingsSheet = false
+        },
         onSetGridMode = { gm ->
             gridMode = gm
             viewModel.setGridMode(gm)

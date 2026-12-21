@@ -542,7 +542,10 @@ fun KodakVintageCameraUi(
                     .testTag("camera_recent_button")
             ) {
                 Box(Modifier.padding(3.dp).clip(RoundedCornerShape(7.dp)).background(EspressoDeep), contentAlignment = Alignment.Center) {
-                    if (latest != null && File(latest.editedPath).exists()) {
+                    val thumbExists = remember(latest?.editedPath) {
+                        latest != null && File(latest.editedPath).exists()
+                    }
+                    if (thumbExists && latest != null) {
                         val req = remember(latest.editedPath) {
                             ImageRequest.Builder(context).data(File(latest.editedPath)).size(140).crossfade(false).build()
                         }

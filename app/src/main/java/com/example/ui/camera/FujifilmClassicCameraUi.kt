@@ -554,7 +554,10 @@ fun FujifilmClassicCameraUi(
                     }
                     .testTag("camera_recent_button")
             ) {
-                if (latest != null && File(latest.editedPath).exists()) {
+                val thumbExists = remember(latest?.editedPath) {
+                    latest != null && File(latest.editedPath).exists()
+                }
+                if (thumbExists && latest != null) {
                     val req = remember(latest.editedPath) {
                         ImageRequest.Builder(context).data(File(latest.editedPath)).size(140).crossfade(false).build()
                     }

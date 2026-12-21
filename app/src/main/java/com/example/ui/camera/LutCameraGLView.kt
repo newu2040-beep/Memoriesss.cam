@@ -53,6 +53,16 @@ class LutCameraGLView @JvmOverloads constructor(
     @Volatile
     private var activeSurface: Surface? = null
 
+    /**
+     * When true (legacy), detaching from window releases GL resources.
+     * CameraScreen sets this to false when moving one persistent LutCameraGLView across camera shells
+     * and calls [releaseResources] explicitly on tab disposal.
+     */
+    var autoReleaseOnDetach: Boolean = true
+    var onGlError: ((String) -> Unit)? = null
+    var onFirstFrameRendered: (() -> Unit)? = null
+    var onSurfaceRecreated: (() -> Unit)? = null
+
     val isUsingHardware3DLut: Boolean get() = supportsEs3
 
     init {
@@ -65,9 +75,19 @@ class LutCameraGLView @JvmOverloads constructor(
         rendererImpl.onFrameAvailableCallback = {
             requestRender()
         }
-        rendererImpl.onSurfaceTextureReady = { st ->
+        rendererImpl.onFirstFrameCallback = {
+            mainHandler.post { onFirstFrameRendered?.invoke() }
+        }
+        rendererImpl.onGlErrorCallback = { reason ->
+            mainHandler.post { onGlError?.invoke(reason) }
+        }
+        rendererImpl.onSurfaceTextureReady = { st, isRecreation ->
             mainHandler.post {
-                attachPendingRequest(st)
+                if (activeSurfaceRequest != null) {
+                    attachPendingRequest(st)
+                } else if (isRecreation) {
+                    onSurfaceRecreated?.invoke()
+                }
             }
         }
     }
@@ -77,7 +97,16 @@ class LutCameraGLView @JvmOverloads constructor(
      */
     val surfaceProvider: Preview.SurfaceProvider = Preview.SurfaceProvider { request ->
         mainHandler.post {
+            val previous = activeSurfaceRequest
+            if (previous != null && previous !== request) {
+                runCatching { previous.willNotProvideSurface() }
+            }
             activeSurfaceRequest = request
+            request.addRequestCancellationListener(ContextCompat.getMainExecutor(context)) {
+                if (activeSurfaceRequest === request) {
+                    activeSurfaceRequest = null
+                }
+            }
             val st = rendererImpl.surfaceTexture
             if (st != null) {
                 attachPendingRequest(st)
@@ -90,22 +119,25 @@ class LutCameraGLView @JvmOverloads constructor(
 
     private fun attachPendingRequest(st: SurfaceTexture) {
         val request = activeSurfaceRequest ?: return
+        activeSurfaceRequest = null
         val res = request.resolution
-        st.setDefaultBufferSize(res.width, res.height)
-        rendererImpl.setBufferSize(res.width, res.height)
+        runCatching {
+            st.setDefaultBufferSize(res.width, res.height)
+            rendererImpl.setBufferSize(res.width, res.height)
 
-        activeSurface?.release()
-        val surface = Surface(st)
-        activeSurface = surface
+            activeSurface?.release()
+            val surface = Surface(st)
+            activeSurface = surface
 
-        request.provideSurface(surface, ContextCompat.getMainExecutor(context)) {
-            if (activeSurface === surface) {
-                activeSurface = null
+            request.provideSurface(surface, ContextCompat.getMainExecutor(context)) {
+                if (activeSurface === surface) {
+                    activeSurface = null
+                }
+                runCatching { surface.release() }
             }
-            surface.release()
-            if (activeSurfaceRequest === request) {
-                activeSurfaceRequest = null
-            }
+        }.onFailure { err ->
+            runCatching { request.willNotProvideSurface() }
+            onGlError?.invoke(err.message ?: "Failed to attach GL surface")
         }
     }
 
@@ -191,6 +223,7 @@ class LutCameraGLView @JvmOverloads constructor(
         mainHandler.post {
             activeSurface?.release()
             activeSurface = null
+            activeSurfaceRequest?.let { req -> runCatching { req.willNotProvideSurface() } }
             activeSurfaceRequest = null
         }
         queueEvent {
@@ -201,7 +234,9 @@ class LutCameraGLView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
-        releaseResources()
+        if (autoReleaseOnDetach) {
+            releaseResources()
+        }
         super.onDetachedFromWindow()
     }
 }
@@ -228,10 +263,14 @@ private class LutGLRenderer(
     @Volatile var videoRecorder: com.example.video.GlLutVideoRecorder? = null
 
     var onFrameAvailableCallback: (() -> Unit)? = null
-    var onSurfaceTextureReady: ((SurfaceTexture) -> Unit)? = null
+    var onSurfaceTextureReady: ((SurfaceTexture, Boolean) -> Unit)? = null
+    var onFirstFrameCallback: (() -> Unit)? = null
+    var onGlErrorCallback: ((String) -> Unit)? = null
 
     @Volatile var surfaceTexture: SurfaceTexture? = null
         private set
+    private var notifiedFirstFrame = false
+    private var hasCreatedSurfaceOnce = false
 
     private val frameAvailable = AtomicBoolean(false)
     private val texMatrix = FloatArray(16)
@@ -302,12 +341,34 @@ private class LutGLRenderer(
         }
     }
 
+    private var activeUsesEs3: Boolean = useEs3
+
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        val isRecreation = hasCreatedSurfaceOnce
+        hasCreatedSurfaceOnce = true
+        notifiedFirstFrame = false
+
+        // Release any stale GL objects from an earlier context before allocating fresh ones
+        releaseGl()
+
         GLES20.glClearColor(0f, 0f, 0f, 1f)
-        program = buildProgram(
-            vertexSrc = if (useEs3) VERTEX_SHADER_ES3 else VERTEX_SHADER_ES2,
-            fragmentSrc = if (useEs3) FRAGMENT_SHADER_ES3 else FRAGMENT_SHADER_ES2
-        )
+        var built = if (useEs3) {
+            buildProgram(VERTEX_SHADER_ES3, FRAGMENT_SHADER_ES3)
+        } else 0
+
+        if (built != 0) {
+            activeUsesEs3 = true
+        } else {
+            // Automatic fallback to ES 2.0 compatibility shader on strict mobile GL drivers
+            built = buildProgram(VERTEX_SHADER_ES2, FRAGMENT_SHADER_ES2)
+            activeUsesEs3 = false
+        }
+
+        program = built
+        if (program == 0) {
+            onGlErrorCallback?.invoke("OpenGL shader compilation failed on this GPU")
+            return
+        }
 
         aPosLoc = GLES20.glGetAttribLocation(program, "aPosition")
         aTexLoc = GLES20.glGetAttribLocation(program, "aTexCoord")
@@ -350,7 +411,7 @@ private class LutGLRenderer(
         hasPendingLut = true
         flushLutUpload()
 
-        onSurfaceTextureReady?.invoke(st)
+        onSurfaceTextureReady?.invoke(st, isRecreation)
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -374,9 +435,13 @@ private class LutGLRenderer(
             runCatching {
                 st.updateTexImage()
                 hasNewFrame = true
+                if (!notifiedFirstFrame) {
+                    notifiedFirstFrame = true
+                    onFirstFrameCallback?.invoke()
+                }
             }
         }
-        st.getTransformMatrix(texMatrix)
+        runCatching { st.getTransformMatrix(texMatrix) }
 
         if (hasPendingLut) {
             flushLutUpload()
@@ -435,7 +500,7 @@ private class LutGLRenderer(
         GLES20.glUniform1i(uCameraTexLoc, 0)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-        if (useEs3) {
+        if (activeUsesEs3) {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lutTexId)
         } else {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTexId)
@@ -471,7 +536,7 @@ private class LutGLRenderer(
         currentLutSize = lut.size
 
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
-        if (useEs3) {
+        if (activeUsesEs3) {
             val buf = lut.toRgba3DBuffer()
             GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lutTexId)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)

@@ -5,11 +5,13 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.media.CameraSoundStyle
 import com.example.data.media.PrintSoundStyle
 import com.example.data.model.AspectRatioOption
+import com.example.data.model.AutoCleanupScope
 import com.example.data.model.CameraBodyStyle
 import com.example.data.model.CameraMegapixelOption
 import com.example.data.model.ExportFormat
@@ -22,7 +24,9 @@ import com.example.data.model.GrainTextureStyle
 import com.example.data.model.GridMode
 import com.example.data.model.PrinterEffectStyle
 import com.example.data.model.SavedSettingsProfile
+import com.example.data.model.ShootOrientation
 import com.example.data.model.TimerOption
+import com.example.data.model.VideoStabilizationMode
 import com.example.data.model.aspectRatioDisplayLabel
 import com.example.data.model.resolveAspectRatio
 import com.example.ui.theme.AppFontStyle
@@ -72,6 +76,16 @@ data class UserPreferences(
     val hapticsEnabled: Boolean = true,
     val notificationsEnabled: Boolean = true,
     val showZoomOverlay: Boolean = true,
+    val navBarHidden: Boolean = false,
+    val autoCleanupEnabled: Boolean = false,
+    val autoCleanupTriggerAtMs: Long = 0L,
+    val autoCleanupScope: AutoCleanupScope = AutoCleanupScope.PHOTOS_AND_VIDEOS,
+    val autoCleanupKeepFavorites: Boolean = true,
+    val lastAutoCleanupAtMs: Long = 0L,
+    val lastAutoCleanupCount: Int = 0,
+    val shootOrientation: ShootOrientation = ShootOrientation.AUTO,
+    val unlock60fps: Boolean = true,
+    val videoStabilizationMode: VideoStabilizationMode = VideoStabilizationMode.STANDARD_EIS,
     val savedProfilesJson: String = SavedSettingsProfile.defaultStarterJson()
 ) {
     val effectiveMaxExportDim: Int
@@ -153,6 +167,16 @@ class PreferencesManager(private val context: Context) {
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         val SHOW_ZOOM_OVERLAY = booleanPreferencesKey("show_zoom_overlay")
+        val NAV_BAR_HIDDEN = booleanPreferencesKey("nav_bar_hidden")
+        val AUTO_CLEANUP_ENABLED = booleanPreferencesKey("auto_cleanup_enabled")
+        val AUTO_CLEANUP_TRIGGER_MS = longPreferencesKey("auto_cleanup_trigger_ms")
+        val AUTO_CLEANUP_SCOPE = stringPreferencesKey("auto_cleanup_scope")
+        val AUTO_CLEANUP_KEEP_FAVORITES = booleanPreferencesKey("auto_cleanup_keep_favorites")
+        val LAST_AUTO_CLEANUP_MS = longPreferencesKey("last_auto_cleanup_ms")
+        val LAST_AUTO_CLEANUP_COUNT = intPreferencesKey("last_auto_cleanup_count")
+        val SHOOT_ORIENTATION = stringPreferencesKey("shoot_orientation")
+        val UNLOCK_60FPS = booleanPreferencesKey("unlock_60fps")
+        val VIDEO_STAB_MODE = stringPreferencesKey("video_stab_mode")
         val SAVED_PROFILES = stringPreferencesKey("saved_profiles_json")
     }
 
@@ -216,6 +240,16 @@ class PreferencesManager(private val context: Context) {
             hapticsEnabled = p[Keys.HAPTICS_ENABLED] ?: true,
             notificationsEnabled = p[Keys.NOTIFICATIONS_ENABLED] ?: true,
             showZoomOverlay = p[Keys.SHOW_ZOOM_OVERLAY] ?: true,
+            navBarHidden = p[Keys.NAV_BAR_HIDDEN] ?: false,
+            autoCleanupEnabled = p[Keys.AUTO_CLEANUP_ENABLED] ?: false,
+            autoCleanupTriggerAtMs = p[Keys.AUTO_CLEANUP_TRIGGER_MS] ?: 0L,
+            autoCleanupScope = AutoCleanupScope.fromId(p[Keys.AUTO_CLEANUP_SCOPE]),
+            autoCleanupKeepFavorites = p[Keys.AUTO_CLEANUP_KEEP_FAVORITES] ?: true,
+            lastAutoCleanupAtMs = p[Keys.LAST_AUTO_CLEANUP_MS] ?: 0L,
+            lastAutoCleanupCount = p[Keys.LAST_AUTO_CLEANUP_COUNT] ?: 0,
+            shootOrientation = ShootOrientation.fromId(p[Keys.SHOOT_ORIENTATION]),
+            unlock60fps = p[Keys.UNLOCK_60FPS] ?: true,
+            videoStabilizationMode = VideoStabilizationMode.fromId(p[Keys.VIDEO_STAB_MODE]),
             savedProfilesJson = p[Keys.SAVED_PROFILES] ?: SavedSettingsProfile.defaultStarterJson()
         )
     }
@@ -270,6 +304,31 @@ class PreferencesManager(private val context: Context) {
     suspend fun setHapticsEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.HAPTICS_ENABLED] = enabled } }
     suspend fun setNotificationsEnabled(enabled: Boolean) { context.dataStore.edit { it[Keys.NOTIFICATIONS_ENABLED] = enabled } }
     suspend fun setShowZoomOverlay(enabled: Boolean) { context.dataStore.edit { it[Keys.SHOW_ZOOM_OVERLAY] = enabled } }
+    suspend fun setNavBarHidden(hidden: Boolean) { context.dataStore.edit { it[Keys.NAV_BAR_HIDDEN] = hidden } }
+    suspend fun setAutoCleanupSchedule(
+        enabled: Boolean,
+        triggerAtMs: Long,
+        scope: AutoCleanupScope,
+        keepFavorites: Boolean
+    ) {
+        context.dataStore.edit {
+            it[Keys.AUTO_CLEANUP_ENABLED] = enabled
+            it[Keys.AUTO_CLEANUP_TRIGGER_MS] = triggerAtMs
+            it[Keys.AUTO_CLEANUP_SCOPE] = scope.id
+            it[Keys.AUTO_CLEANUP_KEEP_FAVORITES] = keepFavorites
+        }
+    }
+    suspend fun recordAutoCleanupExecuted(deletedCount: Int, completedAtMs: Long = System.currentTimeMillis()) {
+        context.dataStore.edit {
+            it[Keys.AUTO_CLEANUP_ENABLED] = false
+            it[Keys.AUTO_CLEANUP_TRIGGER_MS] = 0L
+            it[Keys.LAST_AUTO_CLEANUP_MS] = completedAtMs
+            it[Keys.LAST_AUTO_CLEANUP_COUNT] = deletedCount
+        }
+    }
+    suspend fun setShootOrientation(orientation: ShootOrientation) { context.dataStore.edit { it[Keys.SHOOT_ORIENTATION] = orientation.id } }
+    suspend fun setUnlock60Fps(enabled: Boolean) { context.dataStore.edit { it[Keys.UNLOCK_60FPS] = enabled } }
+    suspend fun setVideoStabilizationMode(mode: VideoStabilizationMode) { context.dataStore.edit { it[Keys.VIDEO_STAB_MODE] = mode.id } }
     suspend fun setSavedProfilesJson(json: String) { context.dataStore.edit { it[Keys.SAVED_PROFILES] = json } }
 
     suspend fun applyProfile(profile: SavedSettingsProfile) {

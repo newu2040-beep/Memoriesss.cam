@@ -774,6 +774,14 @@ object ImageProcessor {
             CaptionFontOption.OUTFIT -> R.font.outfit
             CaptionFontOption.SPACE_GROTESK -> R.font.space_grotesk
             CaptionFontOption.UNBOUNDED -> R.font.unbounded
+            CaptionFontOption.OSWALD -> R.font.oswald
+            CaptionFontOption.BEBAS_NEUE -> R.font.bebas_neue
+            CaptionFontOption.CINZEL -> R.font.cinzel
+            CaptionFontOption.BODONI_MODA -> R.font.bodoni_moda
+            CaptionFontOption.RIGHTEOUS -> R.font.righteous
+            CaptionFontOption.PERMANENT_MARKER -> R.font.permanent_marker
+            CaptionFontOption.VT323 -> R.font.vt323
+            CaptionFontOption.SILKSCREEN -> R.font.silkscreen
         }
         return ResourcesCompat.getFont(context, resId) ?: Typeface.DEFAULT
     }

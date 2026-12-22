@@ -15,6 +15,9 @@ interface MemoriesssDao {
     @Query("SELECT * FROM memories ORDER BY timestamp DESC")
     fun observeAllMemories(): Flow<List<MemoryEntity>>
 
+    @Query("SELECT * FROM memories")
+    suspend fun getAllMemoriesOnce(): List<MemoryEntity>
+
     @Query("SELECT * FROM memories WHERE isFavorite = 1 ORDER BY timestamp DESC")
     fun observeFavoriteMemories(): Flow<List<MemoryEntity>>
 

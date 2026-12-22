@@ -9,6 +9,7 @@ import com.example.data.db.MemoryAlbumCrossRef
 import com.example.data.db.MemoryEntity
 import com.example.data.db.MemoriesssDao
 import com.example.data.media.MediaStorageManager
+import com.example.data.model.AutoCleanupScope
 import com.example.data.model.ExifMetadata
 import com.example.data.model.ExportFormat
 import com.example.data.model.ExportQuality
@@ -51,6 +52,32 @@ class MemoriesssRepository(
         dao.deleteMemoriesByIds(ids)
         val paths = memories.flatMap { listOf(it.originalPath, it.editedPath) }.distinct()
         mediaStorage.deletePrivateFiles(paths)
+    }
+
+    suspend fun executeScheduledCleanup(
+        scope: AutoCleanupScope,
+        keepFavorites: Boolean
+    ): Pair<Int, Long> {
+        val all = dao.getAllMemoriesOnce()
+        val targets = all.filter { mem ->
+            if (keepFavorites && mem.isFavorite) return@filter false
+            val isVideo = mem.mediaType.equals("video", ignoreCase = true) ||
+                mem.originalPath.endsWith(".mp4", ignoreCase = true)
+            when (scope) {
+                AutoCleanupScope.PHOTOS_AND_VIDEOS -> true
+                AutoCleanupScope.PHOTOS_ONLY -> !isVideo
+                AutoCleanupScope.VIDEOS_ONLY -> isVideo
+            }
+        }
+        val freedBytes = targets
+            .flatMap { listOf(it.originalPath, it.editedPath) }
+            .distinct()
+            .sumOf { p -> runCatching { File(p).takeIf { it.exists() }?.length() ?: 0L }.getOrDefault(0L) }
+        if (targets.isNotEmpty()) {
+            deleteMemories(targets)
+        }
+        val cacheFreed = mediaStorage.clearExportCache()
+        return targets.size to (freedBytes + cacheFreed)
     }
 
     suspend fun createAlbum(name: String, description: String): Long =

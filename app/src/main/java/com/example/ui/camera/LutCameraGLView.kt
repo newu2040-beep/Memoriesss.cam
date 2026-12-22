@@ -62,8 +62,13 @@ class LutCameraGLView @JvmOverloads constructor(
     var onGlError: ((String) -> Unit)? = null
     var onFirstFrameRendered: (() -> Unit)? = null
     var onSurfaceRecreated: (() -> Unit)? = null
+    var onMeasuredFps: ((Float) -> Unit)? = null
 
     val isUsingHardware3DLut: Boolean get() = supportsEs3
+
+    fun resetFpsCounter() {
+        rendererImpl.resetFpsCounter()
+    }
 
     init {
         setEGLContextClientVersion(if (supportsEs3) 3 else 2)
@@ -89,6 +94,9 @@ class LutCameraGLView @JvmOverloads constructor(
                     onSurfaceRecreated?.invoke()
                 }
             }
+        }
+        rendererImpl.onMeasuredFpsCallback = { fps ->
+            mainHandler.post { onMeasuredFps?.invoke(fps) }
         }
     }
 
@@ -124,6 +132,7 @@ class LutCameraGLView @JvmOverloads constructor(
         runCatching {
             st.setDefaultBufferSize(res.width, res.height)
             rendererImpl.setBufferSize(res.width, res.height)
+            requestRender()
 
             activeSurface?.release()
             val surface = Surface(st)
@@ -176,22 +185,56 @@ class LutCameraGLView @JvmOverloads constructor(
         shadows: Float = 0f,
         vignette: Float = 0f,
         grain: Float = 0f,
-        glow: Float = 0f
+        glow: Float = 0f,
+        modeFx: Int = 0
     ) {
-        rendererImpl.lutIntensity = lutIntensity.coerceIn(0f, 1f)
-        rendererImpl.exposureBias = exposureBias.coerceIn(-1f, 1f)
-        rendererImpl.brightnessBias = brightnessBias.coerceIn(-1f, 1f)
-        rendererImpl.tempDelta = tempDelta.coerceIn(-1f, 1f)
-        rendererImpl.splitCompare = splitCompare.coerceIn(0f, 1f)
-        rendererImpl.contrast = contrast.coerceIn(-1f, 1f)
-        rendererImpl.saturation = saturation.coerceIn(-1f, 1f)
-        rendererImpl.vibrance = vibrance.coerceIn(-1f, 1f)
-        rendererImpl.tintDelta = tintDelta.coerceIn(-1f, 1f)
-        rendererImpl.highlights = highlights.coerceIn(-1f, 1f)
-        rendererImpl.shadows = shadows.coerceIn(-1f, 1f)
-        rendererImpl.vignette = vignette.coerceIn(0f, 1f)
-        rendererImpl.grain = grain.coerceIn(0f, 1f)
-        rendererImpl.glow = glow.coerceIn(0f, 1f)
+        val nextLut = lutIntensity.coerceIn(0f, 1f)
+        val nextExp = exposureBias.coerceIn(-1f, 1f)
+        val nextBri = brightnessBias.coerceIn(-1f, 1f)
+        val nextTemp = tempDelta.coerceIn(-1f, 1f)
+        val nextSplit = splitCompare.coerceIn(0f, 1f)
+        val nextCon = contrast.coerceIn(-1f, 1f)
+        val nextSat = saturation.coerceIn(-1f, 1f)
+        val nextVib = vibrance.coerceIn(-1f, 1f)
+        val nextTint = tintDelta.coerceIn(-1f, 1f)
+        val nextHi = highlights.coerceIn(-1f, 1f)
+        val nextSh = shadows.coerceIn(-1f, 1f)
+        val nextVig = vignette.coerceIn(0f, 1f)
+        val nextGrain = grain.coerceIn(0f, 1f)
+        val nextGlow = glow.coerceIn(0f, 1f)
+        val nextModeFx = modeFx.coerceIn(0, 27)
+        val changed =
+            rendererImpl.lutIntensity != nextLut ||
+            rendererImpl.exposureBias != nextExp ||
+            rendererImpl.brightnessBias != nextBri ||
+            rendererImpl.tempDelta != nextTemp ||
+            rendererImpl.splitCompare != nextSplit ||
+            rendererImpl.contrast != nextCon ||
+            rendererImpl.saturation != nextSat ||
+            rendererImpl.vibrance != nextVib ||
+            rendererImpl.tintDelta != nextTint ||
+            rendererImpl.highlights != nextHi ||
+            rendererImpl.shadows != nextSh ||
+            rendererImpl.vignette != nextVig ||
+            rendererImpl.grain != nextGrain ||
+            rendererImpl.glow != nextGlow ||
+            rendererImpl.modeFx != nextModeFx
+        if (!changed) return
+        rendererImpl.lutIntensity = nextLut
+        rendererImpl.exposureBias = nextExp
+        rendererImpl.brightnessBias = nextBri
+        rendererImpl.tempDelta = nextTemp
+        rendererImpl.splitCompare = nextSplit
+        rendererImpl.contrast = nextCon
+        rendererImpl.saturation = nextSat
+        rendererImpl.vibrance = nextVib
+        rendererImpl.tintDelta = nextTint
+        rendererImpl.highlights = nextHi
+        rendererImpl.shadows = nextSh
+        rendererImpl.vignette = nextVig
+        rendererImpl.grain = nextGrain
+        rendererImpl.glow = nextGlow
+        rendererImpl.modeFx = nextModeFx
         requestRender()
     }
 
@@ -241,6 +284,36 @@ class LutCameraGLView @JvmOverloads constructor(
     }
 }
 
+internal object CameraPreviewAspectMath {
+    /**
+     * Computes clip-space NDC scale factors `(scaleX, scaleY) >= 1.0` so the camera texture
+     * center-fills [viewW]×[viewH] with zero geometric stretching across any viewport ratio (1:1, 3:4, 9:16, etc.)
+     * and any sensor rotation encoded in [texMatrix].
+     */
+    fun computeClipFillScale(
+        viewW: Int,
+        viewH: Int,
+        bufW: Int,
+        bufH: Int,
+        texMatrix: FloatArray
+    ): Pair<Float, Float> {
+        val vw = viewW.coerceAtLeast(1).toFloat()
+        val vh = viewH.coerceAtLeast(1).toFloat()
+        val bw = bufW.coerceAtLeast(1).toFloat()
+        val bh = bufH.coerceAtLeast(1).toFloat()
+        val matrixSwapsAxes = texMatrix.size >= 6 &&
+            (kotlin.math.abs(texMatrix[0]) + kotlin.math.abs(texMatrix[5])) <
+            (kotlin.math.abs(texMatrix[1]) + kotlin.math.abs(texMatrix[4]))
+        val orientedBufAspect = if (matrixSwapsAxes) bh / bw else bw / bh
+        val viewAspect = vw / vh
+        return if (viewAspect > orientedBufAspect) {
+            1f to (viewAspect / orientedBufAspect).coerceIn(1f, 4f)
+        } else {
+            (orientedBufAspect / viewAspect).coerceIn(1f, 4f) to 1f
+        }
+    }
+}
+
 private class LutGLRenderer(
     private val useEs3: Boolean
 ) : GLSurfaceView.Renderer, SurfaceTexture.OnFrameAvailableListener {
@@ -259,6 +332,7 @@ private class LutGLRenderer(
     @Volatile var vignette: Float = 0f
     @Volatile var grain: Float = 0f
     @Volatile var glow: Float = 0f
+    @Volatile var modeFx: Int = 0
 
     @Volatile var videoRecorder: com.example.video.GlLutVideoRecorder? = null
 
@@ -266,6 +340,15 @@ private class LutGLRenderer(
     var onSurfaceTextureReady: ((SurfaceTexture, Boolean) -> Unit)? = null
     var onFirstFrameCallback: (() -> Unit)? = null
     var onGlErrorCallback: ((String) -> Unit)? = null
+    var onMeasuredFpsCallback: ((Float) -> Unit)? = null
+
+    private var fpsWindowStartNs = 0L
+    private var fpsWindowFrames = 0
+
+    fun resetFpsCounter() {
+        fpsWindowStartNs = 0L
+        fpsWindowFrames = 0
+    }
 
     @Volatile var surfaceTexture: SurfaceTexture? = null
         private set
@@ -298,7 +381,7 @@ private class LutGLRenderer(
     private var uBrightnessLoc = -1
     private var uTempLoc = -1
     private var uSplitLoc = -1
-    private var uCropScaleLoc = -1
+    private var uFillScaleLoc = -1
     private var uContrastLoc = -1
     private var uSaturationLoc = -1
     private var uVibranceLoc = -1
@@ -309,6 +392,7 @@ private class LutGLRenderer(
     private var uGrainLoc = -1
     private var uGlowLoc = -1
     private var uTimeLoc = -1
+    private var uModeFxLoc = -1
     private val startNs = System.nanoTime()
 
     private val quadVertices: FloatBuffer = ByteBuffer
@@ -381,7 +465,7 @@ private class LutGLRenderer(
         uBrightnessLoc = GLES20.glGetUniformLocation(program, "uBrightness")
         uTempLoc = GLES20.glGetUniformLocation(program, "uTempShift")
         uSplitLoc = GLES20.glGetUniformLocation(program, "uSplitCompare")
-        uCropScaleLoc = GLES20.glGetUniformLocation(program, "uCropScale")
+        uFillScaleLoc = GLES20.glGetUniformLocation(program, "uFillScale")
         uContrastLoc = GLES20.glGetUniformLocation(program, "uContrast")
         uSaturationLoc = GLES20.glGetUniformLocation(program, "uSaturation")
         uVibranceLoc = GLES20.glGetUniformLocation(program, "uVibrance")
@@ -392,6 +476,7 @@ private class LutGLRenderer(
         uGrainLoc = GLES20.glGetUniformLocation(program, "uGrain")
         uGlowLoc = GLES20.glGetUniformLocation(program, "uGlow")
         uTimeLoc = GLES20.glGetUniformLocation(program, "uTime")
+        uModeFxLoc = GLES20.glGetUniformLocation(program, "uModeFx")
 
         val texIds = IntArray(2)
         GLES20.glGenTextures(2, texIds, 0)
@@ -418,6 +503,7 @@ private class LutGLRenderer(
         viewW = width.coerceAtLeast(1)
         viewH = height.coerceAtLeast(1)
         GLES20.glViewport(0, 0, viewW, viewH)
+        onFrameAvailableCallback?.invoke()
     }
 
     override fun onFrameAvailable(st: SurfaceTexture?) {
@@ -447,11 +533,27 @@ private class LutGLRenderer(
             flushLutUpload()
         }
 
+        if (hasNewFrame) {
+            val nowNs = System.nanoTime()
+            if (fpsWindowStartNs == 0L) {
+                fpsWindowStartNs = nowNs
+                fpsWindowFrames = 0
+            }
+            fpsWindowFrames++
+            val elapsedNs = nowNs - fpsWindowStartNs
+            if (elapsedNs >= 350_000_000L) {
+                val measured = (fpsWindowFrames * 1_000_000_000.0 / elapsedNs).toFloat().coerceIn(0f, 240f)
+                fpsWindowStartNs = nowNs
+                fpsWindowFrames = 0
+                onMeasuredFpsCallback?.invoke(measured)
+            }
+        }
+
         val timeSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).toFloat() % 1000f
         drawQuad(viewW, viewH, timeSec, includeSplitCompare = true)
 
         val recorder = videoRecorder
-        if (recorder != null && (hasNewFrame || recorder.isActive)) {
+        if (recorder != null && recorder.isActive && hasNewFrame) {
             val frameTimeNs = st.timestamp.takeIf { it > 0L } ?: System.nanoTime()
             recorder.onGlDrawFrame(frameTimeNs) { tw, th ->
                 GLES20.glViewport(0, 0, tw, th)
@@ -477,23 +579,15 @@ private class LutGLRenderer(
 
         GLES20.glUniformMatrix4fv(uTexMatrixLoc, 1, false, texMatrix, 0)
 
-        // Compute aspect-fill crop scale based on target viewport vs camera buffer aspect
-        val viewAspect = targetW.toFloat() / targetH.coerceAtLeast(1).toFloat()
-        val bufAspect = if (targetH > targetW && bufW > bufH) {
-            bufH.toFloat() / bufW.coerceAtLeast(1).toFloat()
-        } else {
-            bufW.toFloat() / bufH.coerceAtLeast(1).toFloat()
-        }
-        val cropX: Float
-        val cropY: Float
-        if (viewAspect > bufAspect) {
-            cropX = 1f
-            cropY = (bufAspect / viewAspect).coerceIn(0.25f, 1f)
-        } else {
-            cropX = (viewAspect / bufAspect).coerceIn(0.25f, 1f)
-            cropY = 1f
-        }
-        GLES20.glUniform2f(uCropScaleLoc, cropX, cropY)
+        // Compute distortion-free clip-space center-fill scale using SurfaceTexture orientation matrix
+        val (fillScaleX, fillScaleY) = CameraPreviewAspectMath.computeClipFillScale(
+            viewW = targetW,
+            viewH = targetH,
+            bufW = bufW,
+            bufH = bufH,
+            texMatrix = texMatrix
+        )
+        GLES20.glUniform2f(uFillScaleLoc, fillScaleX, fillScaleY)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTexId)
@@ -523,6 +617,7 @@ private class LutGLRenderer(
         if (uGrainLoc >= 0) GLES20.glUniform1f(uGrainLoc, grain)
         if (uGlowLoc >= 0) GLES20.glUniform1f(uGlowLoc, glow)
         if (uTimeLoc >= 0) GLES20.glUniform1f(uTimeLoc, timeSec)
+        if (uModeFxLoc >= 0) GLES20.glUniform1f(uModeFxLoc, modeFx.toFloat())
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
@@ -631,14 +726,14 @@ private class LutGLRenderer(
             in vec4 aPosition;
             in vec2 aTexCoord;
             uniform mat4 uTexMatrix;
-            uniform vec2 uCropScale;
+            uniform vec2 uFillScale;
             out vec2 vTexCoord;
             out vec2 vScreenUv;
             void main() {
-                gl_Position = aPosition;
-                vScreenUv = aTexCoord;
-                vec2 centered = (aTexCoord - 0.5) * uCropScale + 0.5;
-                vTexCoord = (uTexMatrix * vec4(centered, 0.0, 1.0)).xy;
+                vec2 ndc = aPosition.xy * uFillScale;
+                gl_Position = vec4(ndc, aPosition.z, aPosition.w);
+                vScreenUv = ndc * 0.5 + 0.5;
+                vTexCoord = (uTexMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;
             }
         """.trimIndent()
 
@@ -668,6 +763,7 @@ private class LutGLRenderer(
             uniform float uGrain;
             uniform float uGlow;
             uniform float uTime;
+            uniform float uModeFx;
             out vec4 fragColor;
 
             float hash12(vec2 p) {
@@ -676,8 +772,49 @@ private class LutGLRenderer(
                 return fract((p3.x + p3.y) * p3.z);
             }
 
+            vec3 thermalRamp(float t) {
+                vec3 c0 = vec3(0.05, 0.02, 0.25);
+                vec3 c1 = vec3(0.45, 0.02, 0.58);
+                vec3 c2 = vec3(0.92, 0.18, 0.12);
+                vec3 c3 = vec3(1.0, 0.72, 0.05);
+                vec3 c4 = vec3(1.0, 0.99, 0.88);
+                if (t < 0.25) return mix(c0, c1, t * 4.0);
+                if (t < 0.50) return mix(c1, c2, (t - 0.25) * 4.0);
+                if (t < 0.75) return mix(c2, c3, (t - 0.50) * 4.0);
+                return mix(c3, c4, (t - 0.75) * 4.0);
+            }
+
             void main() {
-                vec4 src = texture(uCameraTex, vTexCoord);
+                vec2 texUv = vTexCoord;
+                int fx = int(uModeFx + 0.5);
+
+                // Spatial UV transforms (only active for optical / mirror / distortion modes)
+                if (fx > 0) {
+                    if (fx == 8) {
+                        // Fisheye Studio barrel distortion
+                        vec2 dc = vTexCoord - 0.5;
+                        float r2 = dot(dc, dc);
+                        texUv = clamp(0.5 + dc * (0.76 + 1.45 * r2), 0.0, 1.0);
+                    } else if (fx == 12) {
+                        // Mirror World horizontal symmetry
+                        texUv.x = 0.5 - abs(vTexCoord.x - 0.5);
+                    } else if (fx == 19) {
+                        // Kaleidoscope 6-fold polar mirror
+                        vec2 pc = vTexCoord - 0.5;
+                        float ang = atan(pc.y, pc.x);
+                        float rad = length(pc);
+                        float sector = 3.1415926 / 3.0;
+                        ang = abs(mod(ang, sector * 2.0) - sector);
+                        texUv = clamp(0.5 + vec2(cos(ang), sin(ang)) * rad, 0.0, 1.0);
+                    } else if (fx == 11) {
+                        // Glitch Vision scanline jitter
+                        float band = floor(vScreenUv.y * 28.0);
+                        float j = (hash12(vec2(band, floor(uTime * 8.0))) - 0.5);
+                        if (abs(j) > 0.34) texUv.x = clamp(texUv.x + j * 0.08, 0.0, 1.0);
+                    }
+                }
+
+                vec4 src = texture(uCameraTex, texUv);
                 vec3 rgb = src.rgb;
 
                 // Optional split-screen compare: left = raw sensor, right = graded real-time 3D LUT
@@ -688,6 +825,49 @@ private class LutGLRenderer(
                         fragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
                     }
                     return;
+                }
+
+                // Multi-tap optical sampling modes (0 overhead when fx == 0)
+                if (fx == 11) {
+                    // Glitch chromatic aberration
+                    rgb.r = texture(uCameraTex, clamp(texUv + vec2(0.012, 0.0), 0.0, 1.0)).r;
+                    rgb.b = texture(uCameraTex, clamp(texUv - vec2(0.012, 0.0), 0.0, 1.0)).b;
+                } else if (fx == 1) {
+                    // Double Exposure live dual-ghost hint
+                    vec2 gUv = clamp(texUv + vec2(0.025, -0.015), 0.0, 1.0);
+                    rgb = mix(rgb, 1.0 - (1.0 - rgb) * (1.0 - texture(uCameraTex, gUv).rgb), 0.55);
+                } else if (fx == 14) {
+                    // Motion Blur horizontal drag
+                    vec3 acc = rgb;
+                    acc += texture(uCameraTex, clamp(texUv + vec2(0.010, 0.0), 0.0, 1.0)).rgb;
+                    acc += texture(uCameraTex, clamp(texUv - vec2(0.010, 0.0), 0.0, 1.0)).rgb;
+                    acc += texture(uCameraTex, clamp(texUv + vec2(0.022, 0.0), 0.0, 1.0)).rgb;
+                    acc += texture(uCameraTex, clamp(texUv - vec2(0.022, 0.0), 0.0, 1.0)).rgb;
+                    rgb = acc * 0.2;
+                } else if (fx == 21 || fx == 7) {
+                    // Tilt-Shift / Miniature band focus blur
+                    float distBand = abs(vScreenUv.y - 0.5);
+                    if (distBand > 0.16) {
+                        float stepAmt = (distBand - 0.16) * 0.022;
+                        vec3 b = rgb;
+                        b += texture(uCameraTex, clamp(texUv + vec2(stepAmt, 0.0), 0.0, 1.0)).rgb;
+                        b += texture(uCameraTex, clamp(texUv - vec2(stepAmt, 0.0), 0.0, 1.0)).rgb;
+                        b += texture(uCameraTex, clamp(texUv + vec2(0.0, stepAmt), 0.0, 1.0)).rgb;
+                        b += texture(uCameraTex, clamp(texUv - vec2(0.0, stepAmt), 0.0, 1.0)).rgb;
+                        rgb = b * 0.2;
+                    }
+                } else if (fx == 22) {
+                    // Cinematic Portrait soft radial bokeh
+                    float radDist = length((vScreenUv - 0.5) * vec2(1.0, 0.85));
+                    if (radDist > 0.26) {
+                        float rStep = (radDist - 0.26) * 0.018;
+                        vec3 b = rgb;
+                        b += texture(uCameraTex, clamp(texUv + vec2(rStep, 0.0), 0.0, 1.0)).rgb;
+                        b += texture(uCameraTex, clamp(texUv - vec2(rStep, 0.0), 0.0, 1.0)).rgb;
+                        b += texture(uCameraTex, clamp(texUv + vec2(0.0, rStep), 0.0, 1.0)).rgb;
+                        b += texture(uCameraTex, clamp(texUv - vec2(0.0, rStep), 0.0, 1.0)).rgb;
+                        rgb = b * 0.2;
+                    }
                 }
 
                 // True hardware trilinear 3D LUT lookup with exact half-texel alignment
@@ -729,10 +909,10 @@ private class LutGLRenderer(
 
                 // Subtle dreamy highlight bloom/glow
                 if (uGlow > 0.01) {
-                    vec3 b1 = texture(uCameraTex, vTexCoord + vec2(0.005, 0.0)).rgb;
-                    vec3 b2 = texture(uCameraTex, vTexCoord - vec2(0.005, 0.0)).rgb;
-                    vec3 b3 = texture(uCameraTex, vTexCoord + vec2(0.0, 0.005)).rgb;
-                    vec3 b4 = texture(uCameraTex, vTexCoord - vec2(0.0, 0.005)).rgb;
+                    vec3 b1 = texture(uCameraTex, texUv + vec2(0.005, 0.0)).rgb;
+                    vec3 b2 = texture(uCameraTex, texUv - vec2(0.005, 0.0)).rgb;
+                    vec3 b3 = texture(uCameraTex, texUv + vec2(0.0, 0.005)).rgb;
+                    vec3 b4 = texture(uCameraTex, texUv - vec2(0.0, 0.005)).rgb;
                     vec3 bloom = max(vec3(0.0), (b1 + b2 + b3 + b4) * 0.25 - 0.58) * 2.1;
                     rgb += bloom * uGlow * 0.65;
                 }
@@ -750,6 +930,108 @@ private class LutGLRenderer(
                     rgb += n * uGrain * 0.11;
                 }
 
+                // Creative camera mode finishing look (zero cost when fx == 0)
+                if (fx > 0) {
+                    float fl = dot(clamp(rgb, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
+                    if (fx == 2 || fx == 16) {
+                        // Light Painting / Slow Shutter bright trail bloom
+                        float boost = smoothstep(0.55, 1.0, fl);
+                        rgb += rgb * boost * 0.55;
+                        if (fx == 2) rgb *= 0.88;
+                    } else if (fx == 3) {
+                        // Split Shot warm/cool vertical split with hairline
+                        if (vScreenUv.x < 0.5) {
+                            rgb = vec3(rgb.r * 1.12 + 0.04, rgb.g * 1.03, rgb.b * 0.86);
+                        } else {
+                            rgb = vec3(rgb.r * 0.86, rgb.g * 1.02, rgb.b * 1.15 + 0.04);
+                        }
+                        if (abs(vScreenUv.x - 0.5) < 0.004) rgb = vec3(1.0);
+                    } else if (fx == 4) {
+                        // Motion Freeze crisp punch
+                        rgb = (rgb - 0.5) * 1.24 + 0.5;
+                        rgb = mix(vec3(fl), rgb, 1.12);
+                    } else if (fx == 5) {
+                        // CCD Digital flash glow + slight cool shift
+                        rgb = rgb * vec3(0.96, 1.00, 1.07) + vec3(0.02);
+                        rgb += max(vec3(0.0), rgb - 0.72) * 0.45;
+                    } else if (fx == 6) {
+                        // XPan / 360° wide 2.39:1 letterbox
+                        if (vScreenUv.y < 0.16 || vScreenUv.y > 0.84) rgb = vec3(0.03);
+                    } else if (fx == 7) {
+                        // Miniature World toy saturation boost
+                        rgb = mix(vec3(fl), rgb, 1.38);
+                        rgb = (rgb - 0.5) * 1.12 + 0.5;
+                    } else if (fx == 9) {
+                        // Dreamscape ethereal pastel glow
+                        rgb = rgb * 0.90 + vec3(0.10, 0.08, 0.12);
+                        rgb += max(vec3(0.0), rgb - 0.55) * 0.35;
+                    } else if (fx == 10) {
+                        // Noir stark high-contrast monochrome
+                        float mono = smoothstep(0.08, 0.92, fl);
+                        mono = clamp((mono - 0.46) * 1.55 + 0.46, 0.0, 1.0);
+                        rgb = vec3(mono);
+                    } else if (fx == 13) {
+                        // Disposable 99 warm edge leak + vignette + grain
+                        float leak = smoothstep(0.15, 0.95, 1.0 - vScreenUv.x) * 0.20;
+                        rgb = rgb * vec3(1.06, 1.02, 0.88) + vec3(leak, leak * 0.45, 0.0);
+                        float vig = smoothstep(0.30, 0.78, length(vScreenUv - 0.5));
+                        rgb *= 1.0 - vig * 0.35;
+                        rgb += (hash12(vScreenUv * 600.0 + uTime * 9.0) - 0.5) * 0.08;
+                    } else if (fx == 15) {
+                        // Star Trail deep-sky crush + crisp bright stars
+                        float star = smoothstep(0.65, 0.98, fl) * 0.55;
+                        rgb = rgb * vec3(0.76, 0.82, 1.06) + vec3(star);
+                    } else if (fx == 17) {
+                        // Infrared Aerochrome false-color crimson swap
+                        float gDom = clamp((rgb.g - rgb.r * 0.6) * 2.1, 0.0, 1.0);
+                        vec3 irCol = vec3(
+                            clamp(rgb.r * 0.55 + gDom * 0.85, 0.0, 1.0),
+                            clamp(rgb.b * 0.45 + fl * 0.25, 0.0, 1.0),
+                            clamp(rgb.b * 0.65 + (1.0 - gDom) * 0.22, 0.0, 1.0)
+                        );
+                        rgb = irCol;
+                    } else if (fx == 18) {
+                        // Thermal FLIR vision heatmap
+                        rgb = thermalRamp(clamp(fl * 1.15, 0.0, 1.0));
+                    } else if (fx == 20) {
+                        // Anamorphic 2.39:1 matte + cyan flare streak
+                        if (vScreenUv.y < 0.16 || vScreenUv.y > 0.84) {
+                            rgb = vec3(0.02);
+                        } else {
+                            float streak = exp(-abs(vScreenUv.y - 0.5) * 42.0) * smoothstep(0.55, 1.0, fl) * 0.45;
+                            rgb += vec3(0.18, 0.72, 1.0) * streak;
+                            rgb = rgb * vec3(0.95, 1.0, 1.06);
+                        }
+                    } else if (fx == 23) {
+                        // VHS Camcorder scanlines + chroma bleed
+                        float scan = 0.90 + 0.10 * sin(vScreenUv.y * 520.0);
+                        rgb.r = texture(uCameraTex, clamp(texUv + vec2(0.004, 0.0), 0.0, 1.0)).r;
+                        rgb = rgb * scan + vec3(0.03, 0.01, 0.04);
+                    } else if (fx == 24) {
+                        // Super 8 rounded dark gate + warm grain
+                        vec2 edge = abs(vScreenUv - 0.5) * 2.0;
+                        float gate = max(edge.x, edge.y);
+                        rgb = rgb * vec3(1.10, 1.00, 0.82) + vec3(0.04, 0.02, 0.0);
+                        rgb += (hash12(vScreenUv * 540.0 + uTime * 15.0) - 0.5) * 0.10;
+                        if (gate > 0.92) rgb *= 0.12;
+                    } else if (fx == 25) {
+                        // MiniDV interlaced scanlines + cool digital cast
+                        float scan = 0.93 + 0.07 * sin(vScreenUv.y * 680.0);
+                        rgb = rgb * vec3(0.94, 1.00, 1.08) * scan;
+                    } else if (fx == 26) {
+                        // Polaroid Instant milky shadow lift + warm highlight rolloff
+                        rgb = rgb * 0.88 + vec3(0.10, 0.09, 0.06);
+                        rgb = rgb * vec3(1.04, 1.01, 0.94);
+                    } else if (fx == 27) {
+                        // Night Vision phosphor green + tube vignette + scanlines
+                        float nv = clamp(fl * 1.48 + 0.06, 0.0, 1.0);
+                        float scan = 0.88 + 0.12 * sin(vScreenUv.y * 540.0);
+                        float tube = 1.0 - smoothstep(0.35, 0.72, length(vScreenUv - 0.5));
+                        rgb = vec3(nv * 0.14, nv * 1.0, nv * 0.28) * scan * tube;
+                        rgb += (hash12(vScreenUv * 720.0 + uTime * 23.0) - 0.5) * 0.07;
+                    }
+                }
+
                 if (uSplitCompare > 0.01 && abs(vScreenUv.x - uSplitCompare) < 0.004) {
                     rgb = vec3(1.0);
                 }
@@ -762,14 +1044,14 @@ private class LutGLRenderer(
             attribute vec4 aPosition;
             attribute vec2 aTexCoord;
             uniform mat4 uTexMatrix;
-            uniform vec2 uCropScale;
+            uniform vec2 uFillScale;
             varying vec2 vTexCoord;
             varying vec2 vScreenUv;
             void main() {
-                gl_Position = aPosition;
-                vScreenUv = aTexCoord;
-                vec2 centered = (aTexCoord - 0.5) * uCropScale + 0.5;
-                vTexCoord = (uTexMatrix * vec4(centered, 0.0, 1.0)).xy;
+                vec2 ndc = aPosition.xy * uFillScale;
+                gl_Position = vec4(ndc, aPosition.z, aPosition.w);
+                vScreenUv = ndc * 0.5 + 0.5;
+                vTexCoord = (uTexMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;
             }
         """.trimIndent()
 
@@ -797,6 +1079,7 @@ private class LutGLRenderer(
             uniform float uGrain;
             uniform float uGlow;
             uniform float uTime;
+            uniform float uModeFx;
 
             vec3 sampleLut2DAtlas(vec3 color) {
                 float safeSize = max(uLutSize, 2.0);
@@ -823,8 +1106,36 @@ private class LutGLRenderer(
                 return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
             }
 
+            vec3 thermalRamp(float t) {
+                vec3 c0 = vec3(0.05, 0.02, 0.25);
+                vec3 c1 = vec3(0.45, 0.02, 0.58);
+                vec3 c2 = vec3(0.92, 0.18, 0.12);
+                vec3 c3 = vec3(1.0, 0.72, 0.05);
+                vec3 c4 = vec3(1.0, 0.99, 0.88);
+                if (t < 0.25) return mix(c0, c1, t * 4.0);
+                if (t < 0.50) return mix(c1, c2, (t - 0.25) * 4.0);
+                if (t < 0.75) return mix(c2, c3, (t - 0.50) * 4.0);
+                return mix(c3, c4, (t - 0.75) * 4.0);
+            }
+
             void main() {
-                vec4 src = texture2D(uCameraTex, vTexCoord);
+                vec2 texUv = vTexCoord;
+                int fx = int(uModeFx + 0.5);
+                if (fx == 8) {
+                    vec2 dc = vTexCoord - 0.5;
+                    texUv = clamp(0.5 + dc * (0.76 + 1.45 * dot(dc, dc)), 0.0, 1.0);
+                } else if (fx == 12) {
+                    texUv.x = 0.5 - abs(vTexCoord.x - 0.5);
+                } else if (fx == 19) {
+                    vec2 pc = vTexCoord - 0.5;
+                    float ang = atan(pc.y, pc.x);
+                    float rad = length(pc);
+                    float sector = 3.1415926 / 3.0;
+                    ang = abs(mod(ang, sector * 2.0) - sector);
+                    texUv = clamp(0.5 + vec2(cos(ang), sin(ang)) * rad, 0.0, 1.0);
+                }
+
+                vec4 src = texture2D(uCameraTex, texUv);
                 vec3 rgb = src.rgb;
 
                 if (uSplitCompare > 0.01 && vScreenUv.x < uSplitCompare) {
@@ -834,6 +1145,11 @@ private class LutGLRenderer(
                         gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
                     }
                     return;
+                }
+
+                if (fx == 11) {
+                    rgb.r = texture2D(uCameraTex, clamp(texUv + vec2(0.012, 0.0), 0.0, 1.0)).r;
+                    rgb.b = texture2D(uCameraTex, clamp(texUv - vec2(0.012, 0.0), 0.0, 1.0)).b;
                 }
 
                 vec3 graded = sampleLut2DAtlas(rgb);
@@ -862,6 +1178,36 @@ private class LutGLRenderer(
                 if (uGrain > 0.01) {
                     rgb += (hash12(vScreenUv * 540.0 + uTime) - 0.5) * uGrain * 0.11;
                 }
+
+                if (fx > 0) {
+                    float fl = dot(clamp(rgb, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
+                    if (fx == 3) {
+                        rgb = vScreenUv.x < 0.5 ? rgb * vec3(1.12, 1.03, 0.86) : rgb * vec3(0.86, 1.02, 1.15);
+                    } else if (fx == 6 || fx == 20) {
+                        if (vScreenUv.y < 0.16 || vScreenUv.y > 0.84) rgb = vec3(0.02);
+                    } else if (fx == 10) {
+                        rgb = vec3(clamp((fl - 0.46) * 1.55 + 0.46, 0.0, 1.0));
+                    } else if (fx == 17) {
+                        float gDom = clamp((rgb.g - rgb.r * 0.6) * 2.1, 0.0, 1.0);
+                        rgb = vec3(clamp(rgb.r * 0.55 + gDom * 0.85, 0.0, 1.0), rgb.b * 0.5, rgb.b * 0.65);
+                    } else if (fx == 18) {
+                        rgb = thermalRamp(clamp(fl * 1.15, 0.0, 1.0));
+                    } else if (fx == 27) {
+                        float nv = clamp(fl * 1.48 + 0.06, 0.0, 1.0);
+                        rgb = vec3(nv * 0.14, nv, nv * 0.28);
+                    } else if (fx == 23 || fx == 25) {
+                        rgb *= (0.91 + 0.09 * sin(vScreenUv.y * 520.0));
+                    } else if (fx == 24) {
+                        rgb = rgb * vec3(1.10, 1.00, 0.82);
+                    } else if (fx == 26) {
+                        rgb = rgb * 0.88 + vec3(0.10, 0.09, 0.06);
+                    } else if (fx == 13) {
+                        rgb = rgb * vec3(1.06, 1.02, 0.88);
+                    } else if (fx == 9) {
+                        rgb = rgb * 0.90 + vec3(0.10, 0.08, 0.12);
+                    }
+                }
+
                 if (uSplitCompare > 0.01 && abs(vScreenUv.x - uSplitCompare) < 0.004) {
                     rgb = vec3(1.0);
                 }

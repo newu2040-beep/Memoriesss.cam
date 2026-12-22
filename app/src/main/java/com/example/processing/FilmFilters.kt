@@ -14,7 +14,7 @@ object FilmFilters {
         0f, 0f, 0f, 1f, 0f
     )
 
-    private fun buildMatrix(
+    internal fun buildMatrix(
         contrast: Float = 1f,
         brightness: Float = 0f,
         saturation: Float = 1f,
@@ -1269,7 +1269,7 @@ object FilmFilters {
             secondaryCategories = setOf(FilterCategory.FILM),
             previewColor = Color(0xFFDDDDD8)
         )
-    )
+    ) + UltraEliteFilters77.all
 
     fun makeMixId(filterAId: String, filterBId: String, mixRatio: Float): String {
         val pct = (mixRatio.coerceIn(0f, 1f) * 100).toInt()

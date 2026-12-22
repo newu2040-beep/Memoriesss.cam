@@ -14,7 +14,13 @@ enum class FilterCategory(val label: String) {
     FILM("Film"),
     AESTHETIC("Aesthetic"),
     BW("B&W"),
-    LIFESTYLE("Lifestyle")
+    LIFESTYLE("Lifestyle"),
+    PLACES("Places"),
+    NATURE("Nature"),
+    FAMILY("Family"),
+    ANIMALS("Animals"),
+    ARCHITECTURE("Buildings"),
+    SHOPS("Shops")
 }
 
 enum class CameraBodyStyle(
@@ -122,16 +128,112 @@ enum class FrameStyle(
     }
 }
 
-enum class CameraCaptureMode(val label: String, val badge: String) {
-    INSTANT("Photo", "PHOTO"),
-    PORTRAIT("Portrait", "BOKEH"),
-    BOOTH("Booth", "STRIP"),
-    PRO("Pro", "MANUAL"),
-    MICRO("Micro", "MACRO"),
-    PANORAMA("Pano", "SWEEP"),
-    MOTIONCORE("Motioncore", "LIVE"),
-    NIGHT("Night", "LOW LUX"),
-    VIDEO("Video", "CINEMA")
+enum class CameraModeCategory(val label: String) {
+    ALL("All"),
+    CORE("Core"),
+    OPTICAL("Optical"),
+    ANALOG("Analog"),
+    MOTION("Motion & Night"),
+    VISION("Vision FX")
+}
+
+/**
+ * 36 unique capture modes (8 core + 28 V8.9ULTRAELITE creative modes — zero duplicates).
+ * Photo Booth maps to [BOOTH]; Macro World maps to [MICRO].
+ */
+enum class CameraCaptureMode(
+    val label: String,
+    val badge: String,
+    val category: CameraModeCategory = CameraModeCategory.CORE,
+    val glModeId: Int = 0,
+    val tagline: String = ""
+) {
+    // --- Existing 8 core modes (unchanged identities) ---
+    INSTANT("Photo", "PHOTO", CameraModeCategory.CORE, 0, "Balanced instant capture"),
+    BOOTH("Booth", "STRIP", CameraModeCategory.CORE, 0, "Multi-shot photo booth strip"),
+    PRO("Pro", "MANUAL", CameraModeCategory.CORE, 0, "Manual ISO, shutter & Kelvin"),
+    MICRO("Micro", "MACRO", CameraModeCategory.OPTICAL, 0, "Close-up macro world focus"),
+    PANORAMA("Pano", "SWEEP", CameraModeCategory.OPTICAL, 0, "Multi-frame panorama stitch"),
+    MOTIONCORE("Motioncore", "LIVE", CameraModeCategory.MOTION, 0, "Live burst photo + MP4"),
+    NIGHT("Night", "LOW LUX", CameraModeCategory.MOTION, 0, "Stacked low-light capture"),
+    VIDEO("Video", "CINEMA", CameraModeCategory.CORE, 0, "60fps LUT cinema recorder"),
+
+    // --- 28 New V8.9ULTRAELITE unique modes ---
+    DOUBLE_EXPOSURE("Double Exp", "2× EXP", CameraModeCategory.OPTICAL, 1, "Blend two frames into one exposure"),
+    LIGHT_PAINTING("Light Paint", "TRAILS", CameraModeCategory.MOTION, 2, "Glowing highlight trail accumulation"),
+    SPLIT_SHOT("Split Shot", "SPLIT", CameraModeCategory.OPTICAL, 3, "Dual-tone split-frame lens"),
+    MOTION_FREEZE("Motion Freeze", "1/2000s", CameraModeCategory.MOTION, 4, "Ultra-crisp fast shutter action"),
+    CCD_DIGITAL("CCD Digital", "CCD 03", CameraModeCategory.ANALOG, 5, "2003 compact digicam sensor look"),
+    XPAN_PANORAMA("XPan Pano", "65:24", CameraModeCategory.OPTICAL, 6, "Ultra-wide 2.7:1 film frame"),
+    MINIATURE_WORLD("Miniature", "TOY", CameraModeCategory.OPTICAL, 7, "Tilt-shift toy world saturation"),
+    FISHEYE_STUDIO("Fisheye", "8MM", CameraModeCategory.OPTICAL, 8, "Wide-angle optical barrel dome"),
+    DREAMSCAPE("Dreamscape", "DREAM", CameraModeCategory.VISION, 9, "Pastel halo bloom & soft veil"),
+    NOIR("Noir", "NOIR", CameraModeCategory.ANALOG, 10, "Deep silver-gelatin monochrome"),
+    GLITCH_VISION("Glitch Vision", "RGB", CameraModeCategory.VISION, 11, "Live RGB shift & scan jitter"),
+    MIRROR_WORLD("Mirror World", "MIRROR", CameraModeCategory.VISION, 12, "Symmetrical horizontal reflection"),
+    DISPOSABLE("Disposable", "DISP 99", CameraModeCategory.ANALOG, 13, "Fixed-lens 99 flash film look"),
+    MOTION_BLUR("Motion Blur", "SWEEP", CameraModeCategory.MOTION, 14, "Directional shutter drag smear"),
+    STAR_TRAIL("Star Trail", "ASTRO", CameraModeCategory.MOTION, 15, "Deep sky starlight pinpoint curve"),
+    SLOW_SHUTTER("Slow Shutter", "1/4s", CameraModeCategory.MOTION, 16, "Silky luminous long-shutter glow"),
+    INFRARED_VISION("Infrared", "IR 720", CameraModeCategory.VISION, 17, "Aerochrome crimson foliage shift"),
+    THERMAL_VISION("Thermal", "FLIR", CameraModeCategory.VISION, 18, "Live heat-map spectrum palette"),
+    KALEIDOSCOPE("Kaleidoscope", "PRISM", CameraModeCategory.VISION, 19, "Six-mirror radial prism symmetry"),
+    ANAMORPHIC("Anamorphic", "2.39×", CameraModeCategory.OPTICAL, 20, "Cinema scope bars & blue streak"),
+    TILT_SHIFT("Tilt-Shift", "TILT", CameraModeCategory.OPTICAL, 21, "Selective center focus plane blur"),
+    CINEMATIC_PORTRAIT("Cine Portrait", "F/1.4", CameraModeCategory.OPTICAL, 22, "Creamy radial bokeh cinema tone"),
+    PANO_360("360° Pano", "360°", CameraModeCategory.OPTICAL, 6, "Wide 360° horizontal sweep stitch"),
+    VHS_CAMCORDER("VHS Cam", "VHS 94", CameraModeCategory.ANALOG, 23, "Analog tape lines & chroma bleed"),
+    SUPER_8("Super 8", "S8MM", CameraModeCategory.ANALOG, 24, "Warm rounded-gate 8mm film reel"),
+    MINI_DV("MiniDV", "DV 01", CameraModeCategory.ANALOG, 25, "Early-2000s interlaced DV tape"),
+    POLAROID_INSTANT("Polaroid", "SX-70", CameraModeCategory.ANALOG, 26, "Creamy instant print emulation"),
+    NIGHT_VISION("Night Vision", "NVG", CameraModeCategory.VISION, 27, "Phosphor green low-light scope");
+
+    val isPanoramaFamily: Boolean
+        get() = this == PANORAMA || this == PANO_360
+}
+
+enum class AutoCleanupScope(val id: String, val label: String) {
+    PHOTOS_AND_VIDEOS("all", "Photos & Videos"),
+    PHOTOS_ONLY("photos", "Photos Only"),
+    VIDEOS_ONLY("videos", "Videos Only");
+
+    companion object {
+        fun fromId(id: String?): AutoCleanupScope = entries.find { it.id == id } ?: PHOTOS_AND_VIDEOS
+    }
+}
+
+enum class ShootOrientation(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val summary: String
+) {
+    AUTO("auto", "Auto Sensor", "AUTO", "Follows physical device tilt"),
+    VERTICAL("vertical", "Vertical", "VERT", "Portrait vertical framing (9:16 / 3:4)"),
+    HORIZONTAL("horizontal", "Horizontal", "HORIZ", "Landscape widescreen framing (16:9 / 4:3)");
+
+    companion object {
+        fun fromId(id: String?): ShootOrientation = entries.find { it.id == id } ?: AUTO
+    }
+}
+
+enum class VideoStabilizationMode(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val summary: String
+) {
+    OFF("off", "Off", "OFF", "Raw sensor optical path"),
+    STANDARD_EIS("standard_eis", "Standard EIS", "EIS", "Camera2 electronic stabilization"),
+    OPTICAL_OIS("optical_ois", "Optical OIS", "OIS", "Hardware lens optical stabilization"),
+    CINEMA_HYBRID("cinema_hybrid", "Hybrid EIS+OIS", "HYBRID", "Combined optical + digital smooth"),
+    PREVIEW_STABILIZED("preview_stabilized", "Preview Lock", "LOCK", "API 33+ stabilized viewfinder & stream"),
+    ACTION_LOCK("action_lock", "Action Ultra", "ULTRA", "Steady horizon margin + max stabilization");
+
+    companion object {
+        fun fromId(id: String?): VideoStabilizationMode =
+            entries.find { it.id == id } ?: STANDARD_EIS
+    }
 }
 
 enum class VignetteStyle(val id: String, val label: String) {
@@ -318,7 +420,15 @@ enum class CaptionFontOption(val id: String, val label: String) {
     SYNE("syne", "Syne"),
     OUTFIT("outfit", "Outfit"),
     SPACE_GROTESK("space_grotesk", "Grotesk"),
-    UNBOUNDED("unbounded", "Unbounded");
+    UNBOUNDED("unbounded", "Unbounded"),
+    OSWALD("oswald", "Oswald"),
+    BEBAS_NEUE("bebas_neue", "Bebas"),
+    CINZEL("cinzel", "Cinzel"),
+    BODONI_MODA("bodoni_moda", "Bodoni"),
+    RIGHTEOUS("righteous", "Righteous"),
+    PERMANENT_MARKER("permanent_marker", "Marker"),
+    VT323("vt323", "VT323"),
+    SILKSCREEN("silkscreen", "Pixel");
 
     companion object {
         fun fromId(id: String): CaptionFontOption = entries.find { it.id == id } ?: HANDWRITTEN

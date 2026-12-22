@@ -4,6 +4,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -12,6 +13,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,12 +22,15 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -39,6 +44,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,21 +56,28 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.DragHandle
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,12 +94,19 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -95,11 +115,13 @@ import com.example.ui.theme.CameraUiParadigm
 import com.example.ui.theme.MemoriesssMotion
 import com.example.ui.theme.MemoriesssThemeSpec
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
 
@@ -379,19 +401,17 @@ fun Modifier.retroOffsetShadow(
 }
 
 /**
- * Adaptive navigation dock that morphs both visually AND structurally based on the active
- * [CameraUiParadigm]:
- *  - EXPRESSIVE: Floating pill toolbar + detached morphing companion FAB.
- *  - PRO_SYSTEM: Full-width machined optical rail with sharp 4.dp boxes & mono uppercase labels.
- *  - CLASSIC_VINTAGE: Brass-bordered rangefinder control strip with cognac active indicator dot.
- *  - NEUMORPHIC_SOFT: Borderless pillowed clay dock with dual soft light/dark shadows & inset tabs.
- *  - RETRO_PIXEL: Chunky 90s camcorder deck bar with hard zero-blur offset shadows & press drop.
+ * Unified Hideable & Smoothly Draggable (Horizontal + Vertical) Floating Pill Navigation Bar.
+ * Preserves floating pill geometry + rounded corners across ALL 5 theme paradigms:
+ * Classic/Expressive, Camera Pro, Master Rangefinder, Neumorphic, and Retro 90s.
  */
 @Composable
 fun ExpressiveFloatingNavBar(
     selectedTab: AppTab,
     isCameraMode: Boolean,
     hapticsEnabled: Boolean = true,
+    isHidden: Boolean = false,
+    onToggleHidden: (Boolean) -> Unit = {},
     companionIcon: ImageVector = Icons.Filled.CameraAlt,
     companionDescription: String = "Quick action",
     onCompanionClick: () -> Unit = {},
@@ -399,22 +419,12 @@ fun ExpressiveFloatingNavBar(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val styleSpec = MemoriesssThemeSpec
     val paradigm = styleSpec.uiParadigm
     val isDark = styleSpec.themeId.isDarkSwatch || colors.background.red < 0.25f
-
-    if (paradigm != CameraUiParadigm.EXPRESSIVE) {
-        ParadigmAdaptedNavBar(
-            paradigm = paradigm,
-            selectedTab = selectedTab,
-            isDark = isDark,
-            hapticsEnabled = hapticsEnabled,
-            onTabSelected = onTabSelected,
-            modifier = modifier
-        )
-        return
-    }
 
     var showDestinationPill by remember { mutableStateOf(false) }
     var firstRender by remember { mutableStateOf(true) }
@@ -429,37 +439,88 @@ fun ExpressiveFloatingNavBar(
     }
 
     val dockContainer by animateColorAsState(
-        targetValue = if (isCameraMode) colors.surfaceContainerHighest.copy(alpha = 0.96f) else colors.surfaceContainerHigh,
+        targetValue = when (paradigm) {
+            CameraUiParadigm.NEUMORPHIC_SOFT -> colors.surface
+            CameraUiParadigm.PRO_SYSTEM -> colors.surfaceContainerLowest
+            CameraUiParadigm.RETRO_PIXEL -> colors.surface
+            else -> if (isCameraMode) colors.surfaceContainerHighest else colors.surfaceContainerHigh
+        },
         animationSpec = MemoriesssMotion.effectsFast(),
         label = "dockBg"
     )
-    val dockBorder by animateColorAsState(
-        targetValue = colors.outlineVariant.copy(alpha = if (isCameraMode) 0.55f else 0.95f),
+    val dockBorderColor by animateColorAsState(
+        targetValue = when (paradigm) {
+            CameraUiParadigm.CLASSIC_VINTAGE -> colors.tertiary
+            CameraUiParadigm.RETRO_PIXEL -> colors.outline
+            else -> colors.outlineVariant
+        },
         animationSpec = MemoriesssMotion.effectsFast(),
         label = "dockBorder"
     )
     val dockCorner by animateDpAsState(
-        targetValue = when (selectedTab) {
-            AppTab.CAMERA -> 36.dp
-            AppTab.MEMORIES -> 28.dp
-            AppTab.STUDIO -> 24.dp
-            AppTab.PRESETS -> 20.dp
-            AppTab.SETTINGS -> 30.dp
+        targetValue = when (paradigm) {
+            CameraUiParadigm.PRO_SYSTEM -> 26.dp
+            CameraUiParadigm.CLASSIC_VINTAGE -> 28.dp
+            CameraUiParadigm.NEUMORPHIC_SOFT -> 32.dp
+            CameraUiParadigm.RETRO_PIXEL -> 24.dp
+            CameraUiParadigm.EXPRESSIVE -> when (selectedTab) {
+                AppTab.CAMERA, AppTab.MEMORIES, AppTab.SETTINGS -> 32.dp
+                AppTab.STUDIO -> 28.dp
+                AppTab.PRESETS -> 24.dp
+            }
         },
         animationSpec = MemoriesssMotion.SnappyDpSpring,
         label = "dockMorphCorner"
     )
 
-    // Fixed-height Box so transient destination label NEVER shifts dock bounds or eats clicks
-    Box(
+    // Smooth vertical + horizontal drag state clamped inside viewport bounds
+    val dragX = remember { Animatable(0f) }
+    val dragY = remember { Animatable(0f) }
+    var barWidthPx by remember { mutableFloatStateOf(0f) }
+    var barHeightPx by remember { mutableFloatStateOf(0f) }
+
+    BoxWithConstraints(
         modifier = modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
+        val containerWidthPx = with(density) { maxWidth.toPx() }
+        val containerHeightPx = with(density) { maxHeight.toPx() }
+        val maxAbsX = ((containerWidthPx - barWidthPx) * 0.5f).coerceAtLeast(16f)
+        val minDragY = -(containerHeightPx - barHeightPx - with(density) { 42.dp.toPx() }).coerceAtLeast(0f)
+
+        val dragGestureModifier = Modifier.pointerInput(maxAbsX, minDragY) {
+            detectDragGestures(
+                onDragEnd = {
+                    val targetX = dragX.value.coerceIn(-maxAbsX, maxAbsX)
+                    val targetY = dragY.value.coerceIn(minDragY, 0f)
+                    scope.launch {
+                        launch { dragX.animateTo(targetX, spring(dampingRatio = 0.78f, stiffness = 420f)) }
+                        launch { dragY.animateTo(targetY, spring(dampingRatio = 0.78f, stiffness = 420f)) }
+                    }
+                },
+                onDragCancel = {
+                    val targetX = dragX.value.coerceIn(-maxAbsX, maxAbsX)
+                    val targetY = dragY.value.coerceIn(minDragY, 0f)
+                    scope.launch {
+                        launch { dragX.animateTo(targetX, spring()) }
+                        launch { dragY.animateTo(targetY, spring()) }
+                    }
+                }
+            ) { change, dragAmount ->
+                change.consume()
+                scope.launch {
+                    dragX.snapTo((dragX.value + dragAmount.x).coerceIn(-maxAbsX - 24f, maxAbsX + 24f))
+                    dragY.snapTo((dragY.value + dragAmount.y).coerceIn(minDragY - 24f, 12f))
+                }
+            }
+        }
+
+        // Transient destination label above bar when switching tabs
         AnimatedVisibility(
-            visible = showDestinationPill,
+            visible = showDestinationPill && !isHidden,
             enter = fadeIn(MemoriesssMotion.effectsFast()) + scaleIn(
                 initialScale = 0.86f,
                 animationSpec = MemoriesssMotion.spatialFast()
@@ -470,7 +531,7 @@ fun ExpressiveFloatingNavBar(
             ),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 76.dp)
+                .offset { IntOffset(dragX.value.roundToInt(), (dragY.value - with(density) { 74.dp.toPx() }).roundToInt()) }
         ) {
             Surface(
                 shape = CircleShape,
@@ -486,163 +547,319 @@ fun ExpressiveFloatingNavBar(
             }
         }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Full Draggable & Hideable Floating Pill Navigation Bar + Companion FAB
+        AnimatedVisibility(
+            visible = !isHidden,
+            enter = fadeIn(MemoriesssMotion.effectsFast()) + scaleIn(
+                initialScale = 0.90f,
+                animationSpec = MemoriesssMotion.spatialFast()
+            ),
+            exit = fadeOut(MemoriesssMotion.effectsFast()) + scaleOut(
+                targetScale = 0.88f,
+                animationSpec = MemoriesssMotion.effectsFast()
+            ),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .offset { IntOffset(dragX.value.roundToInt(), dragY.value.roundToInt()) }
+                .onSizeChanged {
+                    barWidthPx = it.width.toFloat()
+                    barHeightPx = it.height.toFloat()
+                }
         ) {
-            // Detached Floating Toolbar Capsule (native HWUI rounded-rect shadow)
-            Surface(
-                color = dockContainer,
-                shape = RoundedCornerShape(dockCorner),
-                tonalElevation = 0.dp,
-                shadowElevation = 6.dp,
-                border = BorderStroke(1.25.dp, dockBorder),
-                modifier = Modifier.height(64.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 540.dp)
+                    .then(dragGestureModifier),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                ) {
-                    AppTab.entries.forEach { tab ->
-                        val selected = tab == selectedTab
-                        val interaction = remember { MutableInteractionSource() }
-                        val pressed by interaction.collectIsPressedAsState()
+                val barBorder = when (paradigm) {
+                    CameraUiParadigm.NEUMORPHIC_SOFT -> null
+                    CameraUiParadigm.CLASSIC_VINTAGE -> BorderStroke(1.5.dp, dockBorderColor)
+                    CameraUiParadigm.RETRO_PIXEL -> BorderStroke(1.8.dp, dockBorderColor)
+                    else -> BorderStroke(1.25.dp, dockBorderColor)
+                }
 
-                        val itemScale by animateFloatAsState(
-                            targetValue = when {
-                                pressed -> 0.86f
-                                selected -> 1.04f
-                                else -> 0.94f
-                            },
-                            animationSpec = MemoriesssMotion.spatialBouncy(),
-                            label = "dockItemScale_${tab.route}"
-                        )
-                        val spinPop by animateFloatAsState(
-                            targetValue = if (selected) 0f else -8f,
-                            animationSpec = MemoriesssMotion.spatialBouncy(),
-                            label = "dockItemSpin_${tab.route}"
-                        )
-                        val activeBg by animateColorAsState(
-                            targetValue = if (selected) colors.primary else Color.Transparent,
-                            animationSpec = MemoriesssMotion.effectsFast(),
-                            label = "dockItemBg_${tab.route}"
-                        )
-                        val iconTint by animateColorAsState(
-                            targetValue = if (selected) colors.onPrimary else colors.onSurfaceVariant,
-                            animationSpec = MemoriesssMotion.effectsFast(),
-                            label = "dockIconTint_${tab.route}"
-                        )
-                        val shape = when {
-                            selected -> expressiveShapeForTab(tab)
-                            pressed -> PressedMorphShape
-                            else -> CircleShape
+                // Floating Pill Navigation Capsule
+                Surface(
+                    color = dockContainer,
+                    shape = RoundedCornerShape(dockCorner),
+                    tonalElevation = 0.dp,
+                    shadowElevation = if (paradigm == CameraUiParadigm.NEUMORPHIC_SOFT) 0.dp else 6.dp,
+                    border = barBorder,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(64.dp)
+                        .let { mod ->
+                            when (paradigm) {
+                                CameraUiParadigm.NEUMORPHIC_SOFT -> mod.neumorphicSurface(
+                                    pressed = false,
+                                    corner = dockCorner,
+                                    baseColor = dockContainer,
+                                    isDark = isDark
+                                )
+                                CameraUiParadigm.RETRO_PIXEL -> mod.retroOffsetShadow(
+                                    pressed = false,
+                                    corner = dockCorner,
+                                    shadowColor = if (isDark) Color.Black else colors.onBackground,
+                                    offsetDp = 3.dp
+                                )
+                                else -> mod
+                            }
+                        }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp)
+                    ) {
+                        AppTab.entries.forEach { tab ->
+                            val selected = tab == selectedTab
+                            val interaction = remember { MutableInteractionSource() }
+                            val pressed by interaction.collectIsPressedAsState()
+
+                            val itemScale by animateFloatAsState(
+                                targetValue = when {
+                                    pressed -> 0.86f
+                                    selected -> 1.04f
+                                    else -> 0.94f
+                                },
+                                animationSpec = MemoriesssMotion.spatialBouncy(),
+                                label = "dockItemScale_${tab.route}"
+                            )
+                            val spinPop by animateFloatAsState(
+                                targetValue = if (selected) 0f else -8f,
+                                animationSpec = MemoriesssMotion.spatialBouncy(),
+                                label = "dockItemSpin_${tab.route}"
+                            )
+                            val activeBg by animateColorAsState(
+                                targetValue = when {
+                                    !selected -> Color.Transparent
+                                    paradigm == CameraUiParadigm.CLASSIC_VINTAGE -> colors.secondaryContainer
+                                    else -> colors.primary
+                                },
+                                animationSpec = MemoriesssMotion.effectsFast(),
+                                label = "dockItemBg_${tab.route}"
+                            )
+                            val iconTint by animateColorAsState(
+                                targetValue = when {
+                                    !selected -> colors.onSurfaceVariant
+                                    paradigm == CameraUiParadigm.CLASSIC_VINTAGE -> colors.primary
+                                    else -> colors.onPrimary
+                                },
+                                animationSpec = MemoriesssMotion.effectsFast(),
+                                label = "dockIconTint_${tab.route}"
+                            )
+                            val itemShape = when {
+                                !selected && pressed -> PressedMorphShape
+                                !selected -> CircleShape
+                                paradigm == CameraUiParadigm.EXPRESSIVE -> expressiveShapeForTab(tab)
+                                paradigm == CameraUiParadigm.NEUMORPHIC_SOFT -> CircleShape
+                                else -> RoundedCornerShape(16.dp)
+                            }
+
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(48.dp)
+                                    .graphicsLayer {
+                                        scaleX = itemScale
+                                        scaleY = itemScale
+                                        rotationZ = if (selected && paradigm == CameraUiParadigm.EXPRESSIVE) spinPop else 0f
+                                        translationY = if (selected) -1.5f * density.density else 0f
+                                    }
+                                    .let { mod ->
+                                        if (paradigm == CameraUiParadigm.NEUMORPHIC_SOFT) {
+                                            mod.neumorphicSurface(
+                                                pressed = selected || pressed,
+                                                corner = 24.dp,
+                                                baseColor = if (selected) colors.primaryContainer else dockContainer,
+                                                isDark = isDark
+                                            )
+                                        } else {
+                                            mod.clip(itemShape).background(activeBg)
+                                        }
+                                    }
+                                    .clip(itemShape)
+                                    .clickable(
+                                        interactionSource = interaction,
+                                        indication = ripple(bounded = true, radius = 24.dp)
+                                    ) {
+                                        if (hapticsEnabled) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        }
+                                        onTabSelected(tab)
+                                    }
+                                    .testTag("nav_${tab.route}")
+                            ) {
+                                Icon(
+                                    imageVector = tabIcon(tab, selected),
+                                    contentDescription = tab.label,
+                                    tint = if (paradigm == CameraUiParadigm.NEUMORPHIC_SOFT && selected) colors.onPrimaryContainer else iconTint,
+                                    modifier = Modifier.size(if (selected) 22.dp else 20.dp)
+                                )
+                            }
                         }
 
+                        // Hide Pill Bar Button (48.dp touch target)
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .size(48.dp)
-                                .graphicsLayer {
-                                    scaleX = itemScale
-                                    scaleY = itemScale
-                                    rotationZ = if (selected) spinPop else 0f
-                                    translationY = if (selected) -1.5f * density else 0f
-                                }
-                                .clip(shape)
-                                .background(activeBg)
-                                .clickable(
-                                    interactionSource = interaction,
-                                    indication = ripple(bounded = true, radius = 24.dp)
-                                ) {
+                                .clip(CircleShape)
+                                .clickable {
                                     if (hapticsEnabled) {
                                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     }
-                                    onTabSelected(tab)
+                                    onToggleHidden(true)
                                 }
-                                .testTag("nav_${tab.route}")
+                                .testTag("nav_hide_button")
                         ) {
                             Icon(
-                                imageVector = tabIcon(tab, selected),
-                                contentDescription = tab.label,
-                                tint = iconTint,
-                                modifier = Modifier.size(if (selected) 23.dp else 21.dp)
+                                imageVector = Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = "Hide floating navigation bar",
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Detached Companion Morphing FAB
+                val fabInteraction = remember { MutableInteractionSource() }
+                val fabPressed by fabInteraction.collectIsPressedAsState()
+                val fabScale by animateFloatAsState(
+                    targetValue = if (fabPressed) 0.88f else 1f,
+                    animationSpec = MemoriesssMotion.spatialBouncy(),
+                    label = "companionFabScale"
+                )
+                val fabCorner by animateDpAsState(
+                    targetValue = if (fabPressed) 16.dp else 24.dp,
+                    animationSpec = MemoriesssMotion.SnappyDpSpring,
+                    label = "companionFabCorner"
+                )
+                val fabShape = RoundedCornerShape(fabCorner)
+                val fabBg by animateColorAsState(
+                    targetValue = if (isCameraMode) colors.secondaryContainer else colors.primaryContainer,
+                    animationSpec = MemoriesssMotion.effectsFast(),
+                    label = "companionFabBg"
+                )
+                val fabInk by animateColorAsState(
+                    targetValue = if (isCameraMode) colors.onSecondaryContainer else colors.onPrimaryContainer,
+                    animationSpec = MemoriesssMotion.effectsFast(),
+                    label = "companionFabInk"
+                )
+
+                Surface(
+                    color = fabBg,
+                    shape = fabShape,
+                    tonalElevation = 0.dp,
+                    shadowElevation = if (paradigm == CameraUiParadigm.NEUMORPHIC_SOFT) 0.dp else 6.dp,
+                    border = barBorder,
+                    modifier = Modifier
+                        .size(62.dp)
+                        .graphicsLayer {
+                            scaleX = fabScale
+                            scaleY = fabScale
+                        }
+                        .clip(fabShape)
+                        .clickable(
+                            interactionSource = fabInteraction,
+                            indication = ripple(bounded = true, radius = 31.dp)
+                        ) {
+                            if (hapticsEnabled) {
+                                view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                            }
+                            onCompanionClick()
+                        }
+                        .testTag("nav_companion_fab")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        AnimatedContent(
+                            targetState = companionIcon,
+                            transitionSpec = {
+                                (fadeIn(MemoriesssMotion.effectsFast()) + scaleIn(
+                                    initialScale = 0.78f,
+                                    animationSpec = MemoriesssMotion.spatialFast()
+                                )) togetherWith fadeOut(MemoriesssMotion.effectsFast())
+                            },
+                            label = "companionFabIcon"
+                        ) { icon ->
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = companionDescription,
+                                tint = fabInk,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
                 }
             }
+        }
 
-            // Detached Companion Vibrant Morphing FAB (0dp shadowElevation on concave shape = HWUI fast!)
-            val fabInteraction = remember { MutableInteractionSource() }
-            val fabPressed by fabInteraction.collectIsPressedAsState()
-            val fabScale by animateFloatAsState(
-                targetValue = if (fabPressed) 0.88f else 1f,
-                animationSpec = MemoriesssMotion.spatialBouncy(),
-                label = "companionFabScale"
-            )
-            val fabShape = when {
-                fabPressed -> RoundedCornerShape(16.dp)
-                selectedTab == AppTab.CAMERA -> NavMemoriesShape
-                selectedTab == AppTab.MEMORIES -> NavCameraShape
-                selectedTab == AppTab.STUDIO -> NavPresetsShape
-                selectedTab == AppTab.PRESETS -> NavStudioShape
-                else -> CircleShape
-            }
-            val fabBg by animateColorAsState(
-                targetValue = if (isCameraMode) colors.secondaryContainer else colors.primaryContainer,
-                animationSpec = MemoriesssMotion.effectsFast(),
-                label = "companionFabBg"
-            )
-            val fabInk by animateColorAsState(
-                targetValue = if (isCameraMode) colors.onSecondaryContainer else colors.onPrimaryContainer,
-                animationSpec = MemoriesssMotion.effectsFast(),
-                label = "companionFabInk"
-            )
-
+        // Compact Draggable Restore Pill when Navigation Bar is Hidden
+        AnimatedVisibility(
+            visible = isHidden,
+            enter = fadeIn(MemoriesssMotion.effectsFast()) + scaleIn(
+                initialScale = 0.85f,
+                animationSpec = MemoriesssMotion.spatialBouncy()
+            ),
+            exit = fadeOut(MemoriesssMotion.effectsFast()) + scaleOut(
+                targetScale = 0.85f,
+                animationSpec = MemoriesssMotion.effectsFast()
+            ),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .offset { IntOffset(dragX.value.roundToInt(), dragY.value.roundToInt()) }
+                .onSizeChanged {
+                    barWidthPx = it.width.toFloat()
+                    barHeightPx = it.height.toFloat()
+                }
+        ) {
             Surface(
-                color = fabBg,
-                shape = fabShape,
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp,
-                border = BorderStroke(1.5.dp, colors.primary.copy(alpha = 0.35f)),
+                onClick = {
+                    if (hapticsEnabled) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    onToggleHidden(false)
+                },
+                shape = CircleShape,
+                color = colors.primaryContainer,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.25.dp, dockBorderColor),
                 modifier = Modifier
-                    .size(58.dp)
-                    .graphicsLayer {
-                        scaleX = fabScale
-                        scaleY = fabScale
-                    }
-                    .clip(fabShape)
-                    .clickable(
-                        interactionSource = fabInteraction,
-                        indication = ripple(bounded = true, radius = 29.dp)
-                    ) {
-                        if (hapticsEnabled) {
-                            view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                        }
-                        onCompanionClick()
-                    }
-                    .testTag("nav_companion_fab")
+                    .minimumInteractiveComponentSize()
+                    .then(dragGestureModifier)
+                    .testTag("nav_show_button")
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    AnimatedContent(
-                        targetState = companionIcon,
-                        transitionSpec = {
-                            (fadeIn(MemoriesssMotion.effectsFast()) + scaleIn(
-                                initialScale = 0.78f,
-                                animationSpec = MemoriesssMotion.spatialFast()
-                            )) togetherWith fadeOut(MemoriesssMotion.effectsFast())
-                        },
-                        label = "companionFabIcon"
-                    ) { icon ->
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = companionDescription,
-                            tint = fabInk,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DragHandle,
+                        contentDescription = null,
+                        tint = colors.onPrimaryContainer,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.KeyboardArrowUp,
+                        contentDescription = "Show navigation bar",
+                        tint = colors.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = selectedTab.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.onPrimaryContainer
+                    )
                 }
             }
         }
@@ -655,289 +872,6 @@ private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
     AppTab.STUDIO -> if (selected) Icons.Filled.Tune else Icons.Outlined.Tune
     AppTab.PRESETS -> if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome
     AppTab.SETTINGS -> if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
-}
-
-@Composable
-private fun ParadigmAdaptedNavBar(
-    paradigm: CameraUiParadigm,
-    selectedTab: AppTab,
-    isDark: Boolean,
-    hapticsEnabled: Boolean,
-    onTabSelected: (AppTab) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val view = LocalView.current
-    val colors = MaterialTheme.colorScheme
-    val styleSpec = MemoriesssThemeSpec
-
-    when (paradigm) {
-        CameraUiParadigm.PRO_SYSTEM -> {
-            Surface(
-                color = colors.surfaceContainerLowest,
-                border = BorderStroke(1.dp, colors.outlineVariant),
-                modifier = modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(62.dp)
-                        .padding(horizontal = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AppTab.entries.forEach { tab ->
-                        val selected = tab == selectedTab
-                        val interaction = remember { MutableInteractionSource() }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(54.dp)
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(if (selected) colors.primary.copy(alpha = 0.16f) else Color.Transparent)
-                                .clickable(interactionSource = interaction, indication = ripple()) {
-                                    if (hapticsEnabled) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    onTabSelected(tab)
-                                }
-                                .testTag("nav_${tab.route}")
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(if (selected) 22.dp else 0.dp)
-                                        .height(2.dp)
-                                        .background(colors.primary)
-                                )
-                                Icon(
-                                    imageVector = tabIcon(tab, selected),
-                                    contentDescription = tab.label,
-                                    tint = if (selected) colors.primary else colors.onSurfaceVariant,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Text(
-                                    text = tab.label.uppercase(),
-                                    fontFamily = styleSpec.labelFont,
-                                    fontSize = 9.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) colors.onSurface else colors.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        CameraUiParadigm.CLASSIC_VINTAGE -> {
-            Box(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = colors.surfaceContainer,
-                    border = BorderStroke(1.5.dp, colors.tertiary.copy(alpha = 0.85f)),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(60.dp)
-                            .padding(horizontal = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AppTab.entries.forEach { tab ->
-                            val selected = tab == selectedTab
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selected) colors.secondaryContainer else Color.Transparent)
-                                    .clickable {
-                                        if (hapticsEnabled) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        onTabSelected(tab)
-                                    }
-                                    .testTag("nav_${tab.route}")
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = tabIcon(tab, selected),
-                                        contentDescription = tab.label,
-                                        tint = if (selected) colors.primary else colors.onSurfaceVariant,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        if (selected) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(5.dp)
-                                                    .clip(CircleShape)
-                                                    .background(colors.primary)
-                                            )
-                                        }
-                                        Text(
-                                            text = tab.label,
-                                            fontFamily = styleSpec.displayFont,
-                                            fontSize = 10.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (selected) colors.onSurface else colors.onSurfaceVariant,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        CameraUiParadigm.NEUMORPHIC_SOFT -> {
-            val base = colors.surface
-            Box(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .neumorphicSurface(pressed = false, corner = 28.dp, baseColor = base, isDark = isDark)
-                        .padding(horizontal = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AppTab.entries.forEach { tab ->
-                        val selected = tab == selectedTab
-                        val interaction = remember { MutableInteractionSource() }
-                        val pressed by interaction.collectIsPressedAsState()
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(48.dp)
-                                .neumorphicSurface(
-                                    pressed = selected || pressed,
-                                    corner = 18.dp,
-                                    baseColor = base,
-                                    isDark = isDark
-                                )
-                                .clip(RoundedCornerShape(18.dp))
-                                .clickable(interactionSource = interaction, indication = null) {
-                                    if (hapticsEnabled) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    onTabSelected(tab)
-                                }
-                                .testTag("nav_${tab.route}")
-                        ) {
-                            Icon(
-                                imageVector = tabIcon(tab, selected),
-                                contentDescription = tab.label,
-                                tint = if (selected) colors.primary else colors.onSurfaceVariant,
-                                modifier = Modifier.size(if (selected) 23.dp else 20.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        CameraUiParadigm.RETRO_PIXEL -> {
-            val shadow = if (isDark) Color.Black else colors.onBackground
-            Box(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(62.dp)
-                        .retroOffsetShadow(pressed = false, corner = 3.dp, shadowColor = shadow, offsetDp = 4.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(colors.surface)
-                        .padding(horizontal = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AppTab.entries.forEach { tab ->
-                        val selected = tab == selectedTab
-                        val interaction = remember { MutableInteractionSource() }
-                        val pressed by interaction.collectIsPressedAsState()
-                        val pushPx = if (pressed) 2.dp else 0.dp
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .padding(horizontal = 2.dp)
-                                .offset(x = pushPx, y = pushPx)
-                                .retroOffsetShadow(
-                                    pressed = pressed || !selected,
-                                    corner = 2.dp,
-                                    shadowColor = shadow,
-                                    offsetDp = 2.dp
-                                )
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(if (selected) colors.primary else colors.surfaceContainerHigh)
-                                .clickable(interactionSource = interaction, indication = null) {
-                                    if (hapticsEnabled) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    onTabSelected(tab)
-                                }
-                                .testTag("nav_${tab.route}")
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(1.dp)
-                            ) {
-                                Icon(
-                                    imageVector = tabIcon(tab, selected),
-                                    contentDescription = tab.label,
-                                    tint = if (selected) colors.onPrimary else colors.onSurface,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = tab.label.take(4).uppercase(),
-                                    fontFamily = styleSpec.labelFont,
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (selected) colors.onPrimary else colors.onSurface,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        CameraUiParadigm.EXPRESSIVE -> Unit
-    }
 }
 
 /**
@@ -955,7 +889,7 @@ fun ExpressiveGroupedCard(
         shape = expressiveGroupShape(index, count),
         color = containerColor,
         tonalElevation = 0.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp), content = content)
@@ -1060,6 +994,7 @@ fun ExpressiveMorphButton(
     pressedCorner: Dp = 14.dp,
     content: @Composable () -> Unit
 ) {
+    val colors = MaterialTheme.colorScheme
     val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -1074,7 +1009,7 @@ fun ExpressiveMorphButton(
         label = "morphBtnScale"
     )
     val bg by animateColorAsState(
-        targetValue = if (enabled) containerColor else containerColor.copy(alpha = 0.42f),
+        targetValue = if (enabled) containerColor else colors.surfaceContainerHighest,
         animationSpec = MemoriesssMotion.effectsFast(),
         label = "morphBtnBg"
     )
@@ -1100,7 +1035,7 @@ fun ExpressiveMorphButton(
         contentAlignment = Alignment.Center
     ) {
         CompositionLocalProvider(
-            androidx.compose.material3.LocalContentColor provides contentColor
+            androidx.compose.material3.LocalContentColor provides if (enabled) contentColor else colors.onSurfaceVariant
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1113,7 +1048,9 @@ fun ExpressiveMorphButton(
 }
 
 /**
- * M3 Expressive rotating & breathing scalloped cookie loading indicator (only active while visible).
+ * True Material 3 Expressive Morphing Shape-Sequence Loading Indicator (https://m3.material.io/).
+ * Smoothly morphs continuously across 5 polar geometric silhouettes (7-lobe cookie, 4-leaf clover,
+ * soft pentagon, 8-point starburst, squircle) while rotating gracefully inside a tonal halo.
  */
 @Composable
 fun ExpressiveLoadingOrb(
@@ -1121,47 +1058,135 @@ fun ExpressiveLoadingOrb(
     size: Dp = 44.dp,
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     accentColor: Color = MaterialTheme.colorScheme.primary,
-    lobes: Int = 10
+    lobes: Int = 7
 ) {
-    val infinite = rememberInfiniteTransition(label = "loadingOrb")
+    val infinite = rememberInfiniteTransition(label = "m3ExpressiveMorphLoader")
+    val morphCycle by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "morphCycle"
+    )
     val rotation by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = LinearEasing),
+            animation = tween(durationMillis = 3600, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "orbRotate"
     )
-    val breathe by infinite.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "orbBreathe"
-    )
-    val orbShape = remember(lobes) { ExpressiveScallopShape(lobes = lobes, waveDepth = 0.11f) }
+    val morphPath = remember { Path() }
+
+    fun shapeRadius(shapeIdx: Int, theta: Float, rBase: Float): Float = when (shapeIdx % 5) {
+        0 -> rBase * (0.88f + 0.12f * cos(lobes * theta))                          // 7-lobe cookie
+        1 -> rBase * (0.84f + 0.16f * cos(4f * theta + (PI / 4f).toFloat()))       // 4-leaf clover
+        2 -> rBase * (0.91f + 0.09f * cos(5f * theta))                             // soft pentagon
+        3 -> {                                                                     // 8-point starburst
+            val w = cos(8f * theta)
+            rBase * (0.85f + 0.15f * sign(w) * abs(w).pow(0.72f))
+        }
+        else -> rBase * (0.94f + 0.06f * cos(4f * theta))                          // squircle bloom
+    }
 
     Box(
-        modifier = modifier
-            .size(size)
-            .graphicsLayer {
-                rotationZ = rotation
-                scaleX = breathe
-                scaleY = breathe
-            }
-            .clip(orbShape)
-            .background(containerColor),
+        modifier = modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
-        Box(
+        Canvas(
             modifier = Modifier
-                .size(size * 0.42f)
-                .clip(CircleShape)
-                .background(accentColor)
-        )
+                .fillMaxSize()
+                .graphicsLayer { rotationZ = rotation }
+        ) {
+            val cx = this.size.width / 2f
+            val cy = this.size.height / 2f
+            val maxR = min(cx, cy) * 0.96f
+
+            drawCircle(
+                color = containerColor,
+                radius = maxR
+            )
+
+            val idxA = morphCycle.toInt() % 5
+            val idxB = (idxA + 1) % 5
+            val rawT = morphCycle - morphCycle.toInt()
+            val t = rawT * rawT * (3f - 2f * rawT) // smoothstep easing
+
+            morphPath.reset()
+            val steps = 64
+            val innerMaxR = maxR * 0.72f
+            for (i in 0..steps) {
+                val theta = (i.toFloat() / steps) * (2f * PI.toFloat())
+                val rA = shapeRadius(idxA, theta, innerMaxR)
+                val rB = shapeRadius(idxB, theta, innerMaxR)
+                val r = rA + (rB - rA) * t
+                val x = cx + r * cos(theta)
+                val y = cy + r * sin(theta)
+                if (i == 0) morphPath.moveTo(x, y) else morphPath.lineTo(x, y)
+            }
+            morphPath.close()
+            drawPath(path = morphPath, color = accentColor)
+        }
+    }
+}
+
+/**
+ * Material 3 Expressive Pull-to-Refresh indicator hosting the morphing 5-shape [ExpressiveLoadingOrb].
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExpressivePullToRefreshIndicator(
+    state: PullToRefreshState,
+    isRefreshing: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val fraction = if (isRefreshing) 1f else state.distanceFraction.coerceIn(0f, 1.35f)
+    if (fraction <= 0.02f && !isRefreshing) return
+
+    val scale by animateFloatAsState(
+        targetValue = if (isRefreshing) 1f else fraction.coerceIn(0.45f, 1.08f),
+        animationSpec = MemoriesssMotion.spatialFast(),
+        label = "pullRefreshScale"
+    )
+    val offsetY by animateDpAsState(
+        targetValue = if (isRefreshing) 16.dp else (fraction.coerceAtMost(1.2f) * 52f - 28f).dp,
+        animationSpec = MemoriesssMotion.SnappyDpSpring,
+        label = "pullRefreshOffset"
+    )
+
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .offset(y = offsetY)
+            .size(50.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (isRefreshing) 1f else (fraction * 1.4f).coerceIn(0f, 1f)
+            }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            ExpressiveLoadingOrb(
+                size = 40.dp,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                accentColor = MaterialTheme.colorScheme.primary
+            )
+            Image(
+                painter = painterResource(R.drawable.ic_app_logo_circle),
+                contentDescription = "Refreshing memories",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+            )
+        }
     }
 }
 
@@ -1172,13 +1197,13 @@ private val SplashScallopShape = ExpressiveScallopShape(lobes = 10, waveDepth = 
 private val SplashSquircleShape = ExpressiveSquircleShape(power = 3.0f)
 
 /**
- * Fast, lightweight Material 3 Expressive Skylight launch screen with cached geometric shapes
- * and draw-phase progress bar (zero per-frame recompositions).
+ * Material 3 Expressive Launch Screen (V5.6) with morphing shape indicator,
+ * cached expressive geometry, and wavy progress bar.
  */
 @Composable
 fun ExpressiveSplashScreen(
     progressProvider: () -> Float,
-    statusLabel: String = "V4.1 OPENEYES · Photo & Cinema Studio"
+    statusLabel: String = "V8.9ULTRAELITE · 200 Filters & Studio"
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -1195,7 +1220,7 @@ fun ExpressiveSplashScreen(
                 .size(190.dp)
                 .graphicsLayer { rotationZ = 14f }
                 .clip(SplashBurstShape)
-                .background(colors.primaryContainer.copy(alpha = 0.85f))
+                .background(colors.primaryContainer)
         )
         Box(
             modifier = Modifier
@@ -1204,7 +1229,7 @@ fun ExpressiveSplashScreen(
                 .size(215.dp)
                 .graphicsLayer { rotationZ = -18f }
                 .clip(SplashCloverShape)
-                .background(colors.secondaryContainer.copy(alpha = 0.80f))
+                .background(colors.secondaryContainer)
         )
         Box(
             modifier = Modifier
@@ -1223,25 +1248,23 @@ fun ExpressiveSplashScreen(
             Box(contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(130.dp)
+                        .size(144.dp)
                         .clip(SplashScallopShape)
                         .background(colors.primaryContainer)
                 )
-                Surface(
-                    shape = SplashSquircleShape,
-                    color = colors.primary,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.size(76.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.CameraAlt,
-                            contentDescription = "Memoriesss logo",
-                            tint = colors.onPrimary,
-                            modifier = Modifier.size(34.dp)
-                        )
-                    }
-                }
+                ExpressiveLoadingOrb(
+                    size = 114.dp,
+                    containerColor = colors.primaryContainer,
+                    accentColor = colors.secondaryContainer
+                )
+                Image(
+                    painter = painterResource(R.drawable.ic_app_logo_circle),
+                    contentDescription = "Memoriesss app icon",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(86.dp)
+                        .clip(CircleShape)
+                )
             }
             Spacer(Modifier.height(26.dp))
             Text(

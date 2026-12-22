@@ -72,6 +72,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -99,6 +100,7 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.data.db.AlbumWithMemories
 import com.example.data.db.MemoryEntity
+import com.example.data.media.formatStorageSize
 import com.example.data.model.GalleryLayoutMode
 import com.example.data.model.MemorySortOption
 import com.example.processing.CollageTemplate
@@ -106,6 +108,7 @@ import com.example.ui.AppTab
 import com.example.ui.MemoriesssViewModel
 import com.example.ui.components.ExpressiveCloverShape
 import com.example.ui.components.ExpressiveLoadingOrb
+import com.example.ui.components.ExpressivePullToRefreshIndicator
 import com.example.ui.theme.CaveatFontFamily
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MemoriesssMotion
@@ -133,6 +136,7 @@ fun MemoriesScreen(
     val allMemories by viewModel.allMemories.collectAsStateWithLifecycle()
     val albums by viewModel.albums.collectAsStateWithLifecycle()
     val challengeLogs by viewModel.challengeLogs.collectAsStateWithLifecycle()
+    val storageSnapshot by viewModel.storageSnapshot.collectAsStateWithLifecycle()
 
     var section by remember { mutableStateOf(GallerySection.ALL) }
     var searchQuery by remember { mutableStateOf("") }
@@ -282,9 +286,11 @@ fun MemoriesScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "${allMemories.size} instant print${if (allMemories.size == 1) "" else "s"} · pull to refresh",
+                            text = "${allMemories.size} local · ${formatStorageSize(storageSnapshot.appTotalBytes)} used · ${formatStorageSize(storageSnapshot.deviceAvailableBytes)} free",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -413,23 +419,43 @@ fun MemoriesScreen(
             }
         }
 
-        // Pull-to-refresh wrapping all gallery content
+        // Pull-to-refresh wrapping all gallery content with M3 Expressive morphing indicator
+        val pullRefreshState = rememberPullToRefreshState()
         PullToRefreshBox(
             isRefreshing = isRefreshing,
+            state = pullRefreshState,
             onRefresh = {
                 if (!isRefreshing) {
                     scope.launch {
                         isRefreshing = true
-                        delay(720L)
+                        viewModel.refreshStorageSnapshot(notify = false)
+                        delay(760L)
                         isRefreshing = false
                     }
                 }
+            },
+            indicator = {
+                ExpressivePullToRefreshIndicator(
+                    state = pullRefreshState,
+                    isRefreshing = isRefreshing,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
             },
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
         if (isRefreshing && filteredMemories.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                ExpressiveLoadingOrb(size = 56.dp)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ExpressiveLoadingOrb(size = 64.dp)
+                    Text(
+                        text = "Refreshing local vault…",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         } else if (section == GallerySection.ALBUMS && selectedAlbumId == null) {
             if (albums.isEmpty()) {
@@ -759,7 +785,7 @@ private fun MemoryOfTheDayCard(memory: MemoryEntity, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(styleSpec.cardCorner),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -818,7 +844,7 @@ private fun MemoryGridCard(
     }
     Card(
         shape = RoundedCornerShape(styleSpec.cardCorner * 0.72f),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 3.dp else 1.dp),
         modifier = modifier
             .fillMaxWidth()
@@ -852,13 +878,13 @@ private fun MemoryGridCard(
                             .align(Alignment.TopStart)
                             .padding(8.dp)
                             .size(24.dp)
-                            .background(Color.White, CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerLowest, CircleShape)
                     )
                 }
                 if (memory.mediaType == "video") {
                     Surface(
                         shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.72f),
+                        color = MaterialTheme.colorScheme.inverseSurface,
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(8.dp)
@@ -932,7 +958,7 @@ private fun MemoryTimelineCard(
     }
     Card(
         shape = RoundedCornerShape(styleSpec.cardCorner),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         modifier = Modifier
             .fillMaxWidth()
             .border(
@@ -957,7 +983,7 @@ private fun MemoryTimelineCard(
                 if (memory.mediaType == "video") {
                     Surface(
                         shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.72f),
+                        color = MaterialTheme.colorScheme.inverseSurface,
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(10.dp)
@@ -1039,7 +1065,7 @@ private fun AlbumCard(
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(styleSpec.cardCorner * 0.8f),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         modifier = Modifier
             .fillMaxWidth()
             .border(styleSpec.cardBorderWidth, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(styleSpec.cardCorner * 0.8f))
@@ -1066,7 +1092,7 @@ private fun AlbumCard(
                     Icon(
                         Icons.Outlined.FolderOpen,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(40.dp)
                     )
                 }

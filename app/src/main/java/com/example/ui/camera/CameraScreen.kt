@@ -4,16 +4,24 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.location.Geocoder
+import android.os.Build
 import android.view.HapticFeedbackConstants
+import android.view.OrientationEventListener
+import android.view.Surface
 import android.view.ViewGroup
+import android.util.Range
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
@@ -84,13 +92,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.media.MemoriesssSoundEngine
 import com.example.data.model.AspectRatioOption
-import com.example.data.model.CameraBodyStyle
 import com.example.data.model.CameraCaptureMode
 import com.example.data.model.FlashModeOption
 import com.example.data.model.FocusModeOption
 import com.example.data.model.PhotoAdjustments
+import com.example.data.model.ShootOrientation
 import com.example.data.model.TimerOption
+import com.example.data.model.VideoStabilizationMode
 import com.example.data.model.resolveAspectRatio
+import com.example.processing.CameraModeProcessor
 import com.example.processing.FilmFilters
 import com.example.processing.RealTimeLut3D
 import com.example.ui.AppTab
@@ -176,6 +186,8 @@ fun CameraScreen(
     val isVideoPaused by viewModel.isVideoPaused.collectAsStateWithLifecycle()
     val videoDurationMs by viewModel.videoDurationMs.collectAsStateWithLifecycle()
     val videoAudioPeak by viewModel.videoAudioPeak.collectAsStateWithLifecycle()
+    val livePreviewFps by viewModel.livePreviewFps.collectAsStateWithLifecycle()
+    val recordingFps by viewModel.recordingFps.collectAsStateWithLifecycle()
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -210,6 +222,35 @@ fun CameraScreen(
     var lutSplitCompare by remember { mutableStateOf(false) }
     var activeRecorder by remember { mutableStateOf<GlLutVideoRecorder?>(null) }
 
+    // Physical device tilt listener for vertical / horizontal shooting
+    var sensorRotation by remember { mutableIntStateOf(Surface.ROTATION_0) }
+    DisposableEffect(context) {
+        val listener = object : OrientationEventListener(context, SensorManager.SENSOR_DELAY_UI) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                val nextRot = when {
+                    orientation >= 315 || orientation < 45 -> Surface.ROTATION_0
+                    orientation in 45..134 -> Surface.ROTATION_270
+                    orientation in 135..224 -> Surface.ROTATION_180
+                    else -> Surface.ROTATION_90
+                }
+                if (nextRot != sensorRotation) sensorRotation = nextRot
+            }
+        }
+        if (listener.canDetectOrientation()) listener.enable()
+        onDispose { listener.disable() }
+    }
+    val effectiveIsPortrait = when (prefs.shootOrientation) {
+        ShootOrientation.VERTICAL -> true
+        ShootOrientation.HORIZONTAL -> false
+        ShootOrientation.AUTO -> sensorRotation == Surface.ROTATION_0 || sensorRotation == Surface.ROTATION_180
+    }
+    val targetCaptureRotation = when (prefs.shootOrientation) {
+        ShootOrientation.VERTICAL -> Surface.ROTATION_0
+        ShootOrientation.HORIZONTAL -> if (sensorRotation == Surface.ROTATION_270) Surface.ROTATION_270 else Surface.ROTATION_90
+        ShootOrientation.AUTO -> sensorRotation
+    }
+
     // Modal bottom sheets shared cleanly by all three camera bodies
     var showFilmSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
@@ -230,6 +271,17 @@ fun CameraScreen(
     var isBoothRunning by remember { mutableStateOf(false) }
     val boothCapturedFiles = remember { mutableStateListOf<File>() }
     var boothLocationLabel by remember { mutableStateOf("") }
+    var doubleExpFirstFile by remember { mutableStateOf<File?>(null) }
+
+    LaunchedEffect(captureMode) {
+        if (captureMode != CameraCaptureMode.DOUBLE_EXPOSURE) {
+            val stale = doubleExpFirstFile
+            if (stale != null) {
+                doubleExpFirstFile = null
+                withContext(Dispatchers.IO) { runCatching { stale.delete() } }
+            }
+        }
+    }
 
     var focusTapOffset by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     var isUltraFocusLocked by remember { mutableStateOf(false) }
@@ -241,10 +293,14 @@ fun CameraScreen(
     var forceSafePreview by remember { mutableStateOf(false) }
     var glFirstFrameRendered by remember { mutableStateOf(false) }
     var previewBindNonce by remember { mutableIntStateOf(0) }
-    val preferSafePreview = (prefs.cameraBodyStyle == CameraBodyStyle.DEFAULT_CAMERA) || forceSafePreview
+    val preferSafePreview = forceSafePreview
 
     val persistentGlView = remember(context) {
         LutCameraGLView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
             autoReleaseOnDetach = false
             onGlError = { reason ->
                 if (!forceSafePreview) {
@@ -259,10 +315,17 @@ fun CameraScreen(
                 glFirstFrameRendered = false
                 previewBindNonce++
             }
+            onMeasuredFps = { fps ->
+                viewModel.updateLivePreviewFps(fps)
+            }
         }
     }
     val persistentPreviewView = remember(context) {
         PreviewView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
@@ -315,9 +378,14 @@ fun CameraScreen(
     val extraDigitalZoom = remember(zoomRatio, hardwareCaps.maxZoom) {
         (zoomRatio / hardwareCaps.maxZoom.coerceAtLeast(1f)).coerceAtLeast(1f)
     }
+    val actionLockMargin = if (
+        captureMode == CameraCaptureMode.VIDEO &&
+        videoConfig.stabilizationMode == VideoStabilizationMode.ACTION_LOCK &&
+        zoomRatio <= 1.02f
+    ) 1.06f else 1f
     val smoothedZoomScale by animateFloatAsState(
-        targetValue = extraDigitalZoom.coerceAtLeast(1f),
-        animationSpec = if (ultraSteady && zoomRatio >= 5f) {
+        targetValue = (extraDigitalZoom * actionLockMargin).coerceAtLeast(1f),
+        animationSpec = if ((ultraSteady && zoomRatio >= 5f) || actionLockMargin > 1f) {
             spring(dampingRatio = 0.88f, stiffness = 220f)
         } else {
             tween(durationMillis = 120)
@@ -386,8 +454,13 @@ fun CameraScreen(
             shadows = gradeShadows,
             vignette = gradeVignette,
             grain = maxOf(prefs.cameraGrain, gradeGrainLive),
-            glow = halationGlow
+            glow = halationGlow,
+            modeFx = captureMode.glModeId
         )
+    }
+
+    LaunchedEffect(aspectRatio, videoConfig.aspectRatio, activeGlView) {
+        activeGlView?.requestRender()
     }
 
     // Apply optical / ultra-wide hardware zoom ratio
@@ -397,10 +470,10 @@ fun CameraScreen(
 
     var didOverrideCamera2 by remember { mutableStateOf(false) }
 
-    // Camera2 interop: focus mode, manual ISO/shutter, video FPS, stabilization & AE/AWB lock
+    // Camera2 interop: focus mode, manual ISO/shutter, video FPS, stabilization modes & AE/AWB lock
     LaunchedEffect(
         focusMode, manualFocusNorm, captureMode, proIso, proShutterNs, ultraSteady, zoomRatio,
-        adjustmentsLocked, videoConfig.fps, cameraRef, preferSafePreview
+        adjustmentsLocked, videoConfig.fps, videoConfig.stabilizationMode, cameraRef, preferSafePreview
     ) {
         val cam = cameraRef ?: return@LaunchedEffect
         val c2Control = runCatching { Camera2CameraControl.from(cam.cameraControl) }.getOrNull()
@@ -408,7 +481,14 @@ fun CameraScreen(
 
         val effectiveFocus = if (captureMode == CameraCaptureMode.MICRO) FocusModeOption.MACRO else focusMode
         val needManualAe = captureMode == CameraCaptureMode.PRO && hardwareCaps.supportsManualSensor && (proIso > 0 || proShutterNs > 0L)
-        val needSteady = hardwareCaps.supportsStabilization && (ultraSteady || zoomRatio >= 5f || captureMode == CameraCaptureMode.VIDEO)
+        val stabMode = if (captureMode == CameraCaptureMode.VIDEO) {
+            videoConfig.stabilizationMode
+        } else if (ultraSteady || zoomRatio >= 5f) {
+            VideoStabilizationMode.CINEMA_HYBRID
+        } else {
+            VideoStabilizationMode.OFF
+        }
+        val needSteady = hardwareCaps.supportsStabilization && (captureMode == CameraCaptureMode.VIDEO || stabMode != VideoStabilizationMode.OFF)
         val needManualAf = effectiveFocus == FocusModeOption.MANUAL && hardwareCaps.supportsManualFocus
         val needVideoFps = captureMode == CameraCaptureMode.VIDEO
         val needAeAwbLock = adjustmentsLocked
@@ -449,10 +529,40 @@ fun CameraScreen(
                     if (best != null) {
                         builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, best)
                     }
+                    builder.setCaptureRequestOption(CaptureRequest.CONTROL_CAPTURE_INTENT, CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD)
                 }
                 if (needSteady) {
-                    builder.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
-                    builder.setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+                    val vCaps = videoCapabilities
+                    val eisOk = vCaps?.supportsEisHardware ?: true
+                    val oisOk = vCaps?.supportsOisHardware ?: false
+                    val previewStabOk = (vCaps?.supportsPreviewStabHardware ?: false) && Build.VERSION.SDK_INT >= 33
+                    when (stabMode) {
+                        VideoStabilizationMode.OFF -> {
+                            builder.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+                            if (oisOk) builder.setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+                        }
+                        VideoStabilizationMode.STANDARD_EIS -> {
+                            if (eisOk) builder.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+                        }
+                        VideoStabilizationMode.OPTICAL_OIS -> {
+                            builder.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+                            if (oisOk) builder.setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+                        }
+                        VideoStabilizationMode.CINEMA_HYBRID -> {
+                            if (eisOk) builder.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+                            if (oisOk) builder.setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+                        }
+                        VideoStabilizationMode.PREVIEW_STABILIZED,
+                        VideoStabilizationMode.ACTION_LOCK -> {
+                            val eisMode = when {
+                                previewStabOk -> 2
+                                eisOk -> CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                                else -> CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                            }
+                            builder.setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, eisMode)
+                            if (oisOk) builder.setCaptureRequestOption(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)
+                        }
+                    }
                 }
                 c2Control.setCaptureRequestOptions(builder.build())
             }
@@ -501,9 +611,17 @@ fun CameraScreen(
         }
     }
 
+    LaunchedEffect(targetCaptureRotation, imageCaptureRef) {
+        imageCaptureRef?.targetRotation = targetCaptureRotation
+    }
+
     // Bind real CameraX preview + ImageCapture + probe genuine hardware capabilities with fallback ladder
-    LaunchedEffect(hasCameraPermission, useFrontCamera, preferSafePreview, previewBindNonce) {
+    // Rebind cleanly when switching between photo & high-speed video FPS so HAL opens the right FPS session.
+    val desiredPreviewFps = if (isVideoMode) videoConfig.fps else 30
+    LaunchedEffect(hasCameraPermission, useFrontCamera, preferSafePreview, previewBindNonce, isVideoMode, desiredPreviewFps) {
         if (!hasCameraPermission) return@LaunchedEffect
+        if (isRecordingVideo) return@LaunchedEffect
+        persistentGlView.resetFpsCounter()
         val activeSurfaceProvider = if (preferSafePreview) {
             persistentPreviewView.surfaceProvider
         } else {
@@ -512,7 +630,26 @@ fun CameraScreen(
         }
         try {
             val provider = context.awaitCameraProvider()
-            val preview = Preview.Builder().build().also {
+            val previewBuilder = Preview.Builder()
+            val cachedRanges = videoCapabilities?.sensorFpsRanges.orEmpty()
+            val targetRange = if (isVideoMode) {
+                VideoCapabilitiesProber.pickBestFpsRange(cachedRanges, desiredPreviewFps)
+                    ?: Range(desiredPreviewFps.coerceAtMost(30), desiredPreviewFps)
+            } else {
+                VideoCapabilitiesProber.pickBestFpsRange(cachedRanges, 30)
+            }
+            if (isVideoMode) {
+                targetRange?.let { previewBuilder.setTargetFrameRate(it) }
+                runCatching {
+                    Camera2Interop.Extender(previewBuilder).apply {
+                        setCaptureRequestOption(CaptureRequest.CONTROL_CAPTURE_INTENT, CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD)
+                        targetRange?.let { setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
+                    }
+                }
+            } else if (targetRange != null) {
+                runCatching { previewBuilder.setTargetFrameRate(targetRange) }
+            }
+            val preview = previewBuilder.build().also {
                 it.surfaceProvider = activeSurfaceProvider
             }
             val cxFlash = when (flashMode) {
@@ -536,24 +673,37 @@ fun CameraScreen(
 
             runCatching { provider.unbindAll() }
 
-            var boundCapture: ImageCapture? = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                .setFlashMode(cxFlash)
-                .build()
-
-            val camera = runCatching {
-                provider.bindToLifecycle(lifecycleOwner, finalSelector, preview, boundCapture)
-            }.recoverCatching {
-                runCatching { provider.unbindAll() }
-                boundCapture = ImageCapture.Builder()
-                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            // In VIDEO mode, skip heavy MAXIMIZE_QUALITY ImageCapture binding so Camera2 HAL sustains real 60fps!
+            var boundCapture: ImageCapture? = if (isVideoMode) null else {
+                ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                     .setFlashMode(cxFlash)
                     .build()
-                provider.bindToLifecycle(lifecycleOwner, finalSelector, preview, boundCapture)
+            }
+
+            val camera = runCatching {
+                if (boundCapture != null) {
+                    provider.bindToLifecycle(lifecycleOwner, finalSelector, preview, boundCapture)
+                } else {
+                    provider.bindToLifecycle(lifecycleOwner, finalSelector, preview)
+                }
+            }.recoverCatching {
+                runCatching { provider.unbindAll() }
+                val fallbackPreview = Preview.Builder().build().also { it.surfaceProvider = activeSurfaceProvider }
+                if (!isVideoMode) {
+                    boundCapture = ImageCapture.Builder()
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                        .setFlashMode(cxFlash)
+                        .build()
+                    provider.bindToLifecycle(lifecycleOwner, finalSelector, fallbackPreview, boundCapture)
+                } else {
+                    boundCapture = null
+                    provider.bindToLifecycle(lifecycleOwner, finalSelector, fallbackPreview)
+                }
             }.recoverCatching {
                 runCatching { provider.unbindAll() }
                 boundCapture = null
-                provider.bindToLifecycle(lifecycleOwner, finalSelector, preview)
+                provider.bindToLifecycle(lifecycleOwner, finalSelector, Preview.Builder().build().also { it.surfaceProvider = activeSurfaceProvider })
             }.getOrElse { throw it }
 
             cameraRef = camera
@@ -653,7 +803,12 @@ fun CameraScreen(
         if (extraDigitalZoom > 1.03f || (ultraSteady && extraDigitalZoom > 1.01f)) {
             viewModel.repository.mediaStorage.cropForDigitalZoom(outputFile.absolutePath, extraDigitalZoom, ultraSteady)
         }
-        val exactRatio = resolveAspectRatio(aspectRatio, prefs.customAspectW, prefs.customAspectH)
+        val rawExactRatio = resolveAspectRatio(aspectRatio, prefs.customAspectW, prefs.customAspectH)
+        val exactRatio = when {
+            effectiveIsPortrait && rawExactRatio > 1.02f -> (1f / rawExactRatio).coerceIn(0.42f, 2.45f)
+            !effectiveIsPortrait && rawExactRatio < 0.98f -> (1f / rawExactRatio).coerceIn(0.42f, 2.45f)
+            else -> rawExactRatio
+        }
         viewModel.repository.mediaStorage.cropToAspectRatio(outputFile.absolutePath, exactRatio)
         if (prefs.effectiveTargetMp > 0.5f) {
             viewModel.repository.mediaStorage.applyTargetMegapixels(outputFile.absolutePath, prefs.effectiveTargetMp)
@@ -742,16 +897,17 @@ fun CameraScreen(
 
             val locationLabel = if (prefs.enableLocationTag) fetchCoarseCityLabel(context) else ""
 
-            if (captureMode == CameraCaptureMode.PANORAMA) {
+            if (captureMode.isPanoramaFamily) {
+                val maxPanoFrames = if (captureMode == CameraCaptureMode.PANO_360) 6 else 4
                 val panoFrame = captureRawAwait(capture, "pano_seg")
                 isCapturing = false
                 flashPulseAlpha = 0f
                 if (panoFrame != null) {
                     viewModel.addPanoramaFrame(panoFrame)
-                    if (panoramaFrames.size + 1 >= 4) {
+                    if (panoramaFrames.size + 1 >= maxPanoFrames) {
                         viewModel.finishPanoramaStitch(locationLabel)
                     } else {
-                        viewModel.emitMessage("Panorama frame ${panoramaFrames.size + 1}/4 captured — pan right")
+                        viewModel.emitMessage("${captureMode.label} frame ${panoramaFrames.size + 1}/$maxPanoFrames captured — pan right")
                     }
                 } else {
                     viewModel.emitMessage("Panorama capture failed")
@@ -767,11 +923,49 @@ fun CameraScreen(
                 return@launch
             }
 
+            if (captureMode == CameraCaptureMode.DOUBLE_EXPOSURE) {
+                val first = doubleExpFirstFile
+                if (first == null || !first.exists()) {
+                    doubleExpFirstFile = heroFile
+                    isCapturing = false
+                    flashPulseAlpha = 0f
+                    viewModel.emitMessage("Double Exposure 1/2 captured — tap shutter for 2nd frame")
+                    return@launch
+                } else {
+                    doubleExpFirstFile = null
+                    val blendedOk = withContext(Dispatchers.IO) {
+                        val b1 = runCatching { BitmapFactory.decodeFile(first.absolutePath) }.getOrNull()
+                        val b2 = runCatching { BitmapFactory.decodeFile(heroFile.absolutePath) }.getOrNull()
+                        if (b1 != null && b2 != null) {
+                            val blended = CameraModeProcessor.blendDoubleExposure(b1, b2, mix = 0.5f)
+                            runCatching {
+                                heroFile.outputStream().use { out ->
+                                    blended.compress(Bitmap.CompressFormat.JPEG, 94, out)
+                                }
+                            }
+                            blended.recycle()
+                            b1.recycle()
+                            b2.recycle()
+                            runCatching { first.delete() }
+                            true
+                        } else {
+                            b1?.recycle()
+                            b2?.recycle()
+                            runCatching { first.delete() }
+                            false
+                        }
+                    }
+                    if (!blendedOk) {
+                        viewModel.emitMessage("Double Exposure blend fallback to 2nd frame")
+                    }
+                }
+            }
+
             val burstPaths = mutableListOf<String>()
             if (captureMode == CameraCaptureMode.MOTIONCORE) {
                 burstPaths.add(heroFile.absolutePath)
-                repeat(2) {
-                    delay(140L)
+                repeat(4) {
+                    delay(90L)
                     val burst = captureRawAwait(capture, "motion")
                     if (burst != null) burstPaths.add(burst.absolutePath)
                 }
@@ -809,7 +1003,7 @@ fun CameraScreen(
 
     fun startBurstCapture() {
         val capture = imageCaptureRef ?: return
-        if (isBoothMode || captureMode == CameraCaptureMode.PANORAMA || isBursting || isCapturing) return
+        if (isBoothMode || captureMode.isPanoramaFamily || isBursting || isCapturing) return
         isBursting = true
         burstCount = 0
         scope.launch {
@@ -838,11 +1032,7 @@ fun CameraScreen(
 
     fun startVideoRecording() {
         val glv = activeGlView ?: run {
-            if (prefs.cameraBodyStyle == CameraBodyStyle.DEFAULT_CAMERA) {
-                viewModel.emitMessage("Default Camera uses safe photo mode — switch to Kodak, Polaroid, or Fujifilm for Cinema Video")
-            } else {
-                viewModel.emitMessage("GPU LUT recorder unavailable while Safe Preview is active")
-            }
+            viewModel.emitMessage("GPU LUT recorder unavailable while Safe Preview is active")
             return
         }
         val caps = videoCapabilities ?: run {
@@ -851,7 +1041,7 @@ fun CameraScreen(
         }
         if (activeRecorder != null) return
         val cfg = videoConfig
-        val (outW, outH) = cfg.resolvedVideoSize(caps)
+        val (outW, outH) = cfg.resolvedVideoSize(caps, effectiveIsPortrait)
         val outFile = viewModel.repository.mediaStorage.createVideoOutputFile("cinema")
         val wantAudio = cfg.recordAudio && hasAudioPermission
         val recorder = GlLutVideoRecorder(
@@ -866,7 +1056,8 @@ fun CameraScreen(
             audioStereo = cfg.audioPreset.stereo && caps.supportsStereoAudio,
             audioBitrateBps = cfg.audioPreset.bitrateBps,
             onAudioPeak = { peak -> viewModel.updateVideoAudioPeak(peak) },
-            onDurationMs = { ms -> viewModel.updateVideoDurationMs(ms) }
+            onDurationMs = { ms -> viewModel.updateVideoDurationMs(ms) },
+            onVideoFps = { fps -> viewModel.updateRecordingFps(fps) }
         )
         scope.launch {
             val ok = withContext(Dispatchers.IO) { recorder.prepare() }
@@ -936,7 +1127,7 @@ fun CameraScreen(
             countdownRemaining = 0
             return
         }
-        if (timerOption == TimerOption.OFF || captureMode == CameraCaptureMode.PANORAMA) {
+        if (timerOption == TimerOption.OFF || captureMode.isPanoramaFamily) {
             performCapture()
         } else {
             scope.launch {
@@ -1031,7 +1222,7 @@ fun CameraScreen(
         return
     }
 
-    val batteryPercent = rememberBatteryPercent()
+    val (batteryPercent, batteryIsCharging) = rememberBatteryStatus()
     val controller = CameraShellController(
         prefs = prefs,
         caps = hardwareCaps,
@@ -1096,6 +1287,10 @@ fun CameraScreen(
         videoAudioPeak = videoAudioPeak,
         hasAudioPermission = hasAudioPermission,
         batteryPercent = batteryPercent,
+        batteryIsCharging = batteryIsCharging,
+        livePreviewFps = livePreviewFps,
+        recordingFps = recordingFps,
+        doubleExposureReady = doubleExpFirstFile != null,
         livePreviewContent = { previewModifier ->
             if (preferSafePreview) {
                 AndroidView(
@@ -1256,49 +1451,30 @@ fun CameraScreen(
         isSafePreviewActive = preferSafePreview,
         onRetryCamera = {
             cameraError = null
-            if (prefs.cameraBodyStyle != CameraBodyStyle.DEFAULT_CAMERA) {
-                forceSafePreview = false
-                glFirstFrameRendered = false
-            }
+            forceSafePreview = false
+            glFirstFrameRendered = false
             previewBindNonce++
         },
-        onSwitchToDefaultCamera = {
-            cameraError = null
-            viewModel.setCameraBodyStyle(CameraBodyStyle.DEFAULT_CAMERA, switchStarterFilm = true)
-            previewBindNonce++
+        shootOrientation = prefs.shootOrientation,
+        effectiveIsPortrait = effectiveIsPortrait,
+        onCycleShootOrientation = {
+            val opts = ShootOrientation.entries
+            val next = opts[(opts.indexOf(prefs.shootOrientation) + 1) % opts.size]
+            viewModel.setShootOrientation(next)
+            viewModel.emitMessage("Orientation: ${next.label}")
+        },
+        onToggleUnlock60Fps = { enabled ->
+            viewModel.setUnlock60Fps(enabled)
+        },
+        onSelectStabilizationMode = { mode ->
+            viewModel.setVideoStabilizationMode(mode)
         }
     )
 
-    val shellBlinkAlpha = remember { Animatable(0f) }
-    var lastRenderedBody by remember { mutableStateOf(prefs.cameraBodyStyle) }
-    LaunchedEffect(prefs.cameraBodyStyle) {
-        if (lastRenderedBody != prefs.cameraBodyStyle) {
-            lastRenderedBody = prefs.cameraBodyStyle
-            if (prefs.cameraBodyStyle != CameraBodyStyle.DEFAULT_CAMERA) {
-                // Allow a fresh attempt on GPU LUT preview when switching into an analog shell
-                glFirstFrameRendered = false
-            }
-            shellBlinkAlpha.snapTo(0.24f)
-            shellBlinkAlpha.animateTo(0f, tween(150))
-        }
-    }
-
-    // Non-overlapping shell render prevents two AndroidViews/GLSurfaceViews colliding on switch
-    Box(modifier = Modifier.fillMaxSize()) {
-        when (prefs.cameraBodyStyle) {
-            CameraBodyStyle.KODAK_VINTAGE -> KodakVintageCameraUi(ctrl = controller, bottomBarPadding = bottomBarPadding)
-            CameraBodyStyle.POLAROID_INSTANT -> PolaroidInstantCameraUi(ctrl = controller, bottomBarPadding = bottomBarPadding)
-            CameraBodyStyle.FUJIFILM_CLASSIC -> FujifilmClassicCameraUi(ctrl = controller, bottomBarPadding = bottomBarPadding)
-            CameraBodyStyle.DEFAULT_CAMERA -> DefaultCameraUi(ctrl = controller, bottomBarPadding = bottomBarPadding)
-        }
-        if (shellBlinkAlpha.value > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colors.background.copy(alpha = shellBlinkAlpha.value))
-            )
-        }
-    }
+    ExpressiveCameraUi(
+        ctrl = controller,
+        bottomBarPadding = bottomBarPadding
+    )
 
     CameraSharedModals(
         ctrl = controller,
@@ -1309,14 +1485,6 @@ fun CameraScreen(
         showModeSheet = showModeSheet,
         onDismissModeSheet = { showModeSheet = false },
         initialSettingsSection = settingsSheetInitialTab,
-        onSelectBodyStyle = { style ->
-            cameraError = null
-            if (style != CameraBodyStyle.DEFAULT_CAMERA) {
-                forceSafePreview = false
-            }
-            viewModel.setCameraBodyStyle(style, switchStarterFilm = true)
-            showSettingsSheet = false
-        },
         onSetGridMode = { gm ->
             gridMode = gm
             viewModel.setGridMode(gm)
@@ -1359,7 +1527,10 @@ fun CameraScreen(
         onApplyQuickSetup = { profile ->
             viewModel.applySettingsProfile(profile)
             showSettingsSheet = false
-        }
+        },
+        onToggleUnlock60Fps = { viewModel.setUnlock60Fps(it) },
+        onSelectStabilizationMode = { viewModel.setVideoStabilizationMode(it) },
+        onSelectShootOrientation = { viewModel.setShootOrientation(it) }
     )
 }
 

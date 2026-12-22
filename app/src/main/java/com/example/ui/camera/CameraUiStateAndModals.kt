@@ -36,6 +36,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -116,8 +119,8 @@ import coil.request.ImageRequest
 import com.example.data.db.MemoryEntity
 import com.example.data.media.CameraSoundStyle
 import com.example.data.model.AspectRatioOption
-import com.example.data.model.CameraBodyStyle
 import com.example.data.model.CameraCaptureMode
+import com.example.data.model.CameraModeCategory
 import com.example.data.model.CameraMegapixelOption
 import com.example.data.model.EffectCategory
 import com.example.data.model.EffectStackItem
@@ -128,7 +131,9 @@ import com.example.data.model.FlashModeOption
 import com.example.data.model.FocusModeOption
 import com.example.data.model.FrameStyle
 import com.example.data.model.GridMode
+import com.example.data.model.ShootOrientation
 import com.example.data.model.TimerOption
+import com.example.data.model.VideoStabilizationMode
 import com.example.data.model.aspectRatioDisplayLabel
 import com.example.data.prefs.UserPreferences
 import com.example.processing.FilmFilters
@@ -232,6 +237,10 @@ data class CameraShellController(
     val videoAudioPeak: Float,
     val hasAudioPermission: Boolean,
     val batteryPercent: Int,
+    val batteryIsCharging: Boolean = false,
+    val livePreviewFps: Float = 0f,
+    val recordingFps: Float = 0f,
+    val doubleExposureReady: Boolean = false,
     val livePreviewContent: @Composable (Modifier) -> Unit,
     val onCycleFlash: () -> Unit,
     val onSelectAspectRatio: (AspectRatioOption) -> Unit,
@@ -274,25 +283,46 @@ data class CameraShellController(
     val cameraError: String? = null,
     val isSafePreviewActive: Boolean = false,
     val onRetryCamera: () -> Unit = {},
-    val onSwitchToDefaultCamera: () -> Unit = {}
+    val shootOrientation: ShootOrientation = ShootOrientation.AUTO,
+    val effectiveIsPortrait: Boolean = true,
+    val onCycleShootOrientation: () -> Unit = {},
+    val onToggleUnlock60Fps: (Boolean) -> Unit = {},
+    val onSelectStabilizationMode: (VideoStabilizationMode) -> Unit = {}
 )
 
 @Composable
-fun rememberBatteryPercent(): Int {
+fun rememberBatteryStatus(): Pair<Int, Boolean> {
     val context = LocalContext.current
-    var level by remember {
-        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-        val initial = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 1..100 } ?: 85
-        mutableIntStateOf(initial)
+    fun readFromIntent(intent: Intent?): Pair<Int, Boolean>? {
+        if (intent == null) return null
+        val rawLevel = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val rawScale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        val pct = if (rawLevel >= 0 && rawScale > 0) {
+            ((rawLevel * 100f) / rawScale).roundToInt().coerceIn(1, 100)
+        } else null
+        return pct?.let { it to charging }
     }
+
+    var state by remember {
+        val sticky = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        val parsed = readFromIntent(sticky)
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val initialPct = parsed?.first
+            ?: bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 1..100 }
+            ?: 100
+        val initialCharging = parsed?.second ?: (bm?.isCharging == true)
+        mutableStateOf(initialPct to initialCharging)
+    }
+
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) {
-                val rawLevel = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-                val rawScale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-                if (rawLevel >= 0 && rawScale > 0) {
-                    level = ((rawLevel * 100f) / rawScale).roundToInt().coerceIn(1, 100)
-                }
+                readFromIntent(intent)?.let { state = it }
             }
         }
         runCatching { context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }
@@ -300,351 +330,67 @@ fun rememberBatteryPercent(): Int {
             runCatching { context.unregisterReceiver(receiver) }
         }
     }
-    return level
+    return state
 }
 
+@Composable
+fun rememberBatteryPercent(): Int = rememberBatteryStatus().first
+
 /**
- * Shared real Android battery bars icon rendered cleanly on viewfinder HUDs.
+ * Shared real Android battery bars icon + real-time numeric percentage rendered cleanly on viewfinder HUDs.
  */
 @Composable
 fun ViewfinderBatteryBars(
     percent: Int,
     tint: Color = Color.White,
+    isCharging: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val filledBars = ((percent + 18) / 25).coerceIn(1, 4)
+    val effectiveTint = when {
+        isCharging -> Color(0xFF16A34A)
+        percent <= 15 -> MaterialTheme.colorScheme.error
+        else -> tint
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = modifier
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(1.8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .border(1.2.dp, tint.copy(alpha = 0.9f), RoundedCornerShape(3.dp))
-                .padding(horizontal = 2.5.dp, vertical = 2.dp)
-        ) {
-            for (i in 1..4) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 3.dp, height = 7.dp)
-                        .background(
-                            if (i <= filledBars) tint else tint.copy(alpha = 0.22f),
-                            RoundedCornerShape(0.8.dp)
-                        )
-                )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(1.6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .border(1.2.dp, effectiveTint, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 2.4.dp, vertical = 2.dp)
+            ) {
+                for (i in 1..4) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 2.6.dp, height = 6.5.dp)
+                            .background(
+                                if (i <= filledBars) effectiveTint else MaterialTheme.colorScheme.outlineVariant,
+                                RoundedCornerShape(1.dp)
+                            )
+                    )
+                }
             }
-        }
-        Box(
-            modifier = Modifier
-                .size(width = 2.dp, height = 5.dp)
-                .background(tint.copy(alpha = 0.85f), RoundedCornerShape(topEnd = 1.dp, bottomEnd = 1.dp))
-        )
-    }
-}
-
-/**
- * Procedural 3D-shaded 35mm film canister drawn with Canvas + crisp stock label typography.
- */
-@Composable
-fun FilmCanisterGraphic(
-    filterId: String,
-    brandTop: String,
-    stockTitle: String,
-    isoLabel: String,
-    modifier: Modifier = Modifier
-) {
-    val spec = remember(filterId) { FilmFilters.byId(filterId) }
-    val (bodyBase, bandTop, bandBottom, inkColor, accentStripe) = remember(filterId, spec) {
-        when (filterId) {
-            "portra" -> listOf(
-                Color(0xFFF6B72B), Color(0xFFDD8E14), Color(0xFFC4790C), Color(0xFF1A1510), Color(0xFFD92E20)
-            )
-            "kodak_gold" -> listOf(
-                Color(0xFFF3B221), Color(0xFFD68D12), Color(0xFFB77209), Color(0xFF1E170F), Color(0xFFC8281D)
-            )
-            "kodak_colorplus_200" -> listOf(
-                Color(0xFFCE2A1F), Color(0xFFF3B422), Color(0xFF9F1D14), Color(0xFFFFF8E8), Color(0xFFF5C438)
-            )
-            "kodak_ultramax_400" -> listOf(
-                Color(0xFF2374B8), Color(0xFFF3B626), Color(0xFF185186), Color(0xFFFFFCF2), Color(0xFFF3B626)
-            )
-            "kodak_ektar_100" -> listOf(
-                Color(0xFF222120), Color(0xFF3A3530), Color(0xFF11100F), Color(0xFFF5AF28), Color(0xFFD83622)
-            )
-            "fujicolor_200" -> listOf(
-                Color(0xFF2D6644), Color(0xFF42845B), Color(0xFF1C462E), Color(0xFFFFFCF4), Color(0xFFDAD5C4)
-            )
-            "fujicolor_400" -> listOf(
-                Color(0xFFE7DFCF), Color(0xFF347350), Color(0xFFC4BBA9), Color(0xFF1C1C1B), Color(0xFF1F4E37)
-            )
-            "ilford_hp5" -> listOf(
-                Color(0xFFE8E4DC), Color(0xFF242423), Color(0xFFC8C3B9), Color(0xFF181817), Color(0xFF234B36)
-            )
-            else -> listOf(
-                spec.previewColor,
-                spec.previewColor.copy(alpha = 0.85f),
-                Color(0xFF232120),
-                if (spec.previewColor.red * 0.3f + spec.previewColor.green * 0.59f + spec.previewColor.blue * 0.11f > 0.55f)
-                    Color(0xFF181614) else Color(0xFFFFFAF0),
-                Color(0xFFD8A03A)
-            )
-        }
-    }
-
-    Box(
-        modifier = modifier,
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val spoolW = w * 0.28f
-            val spoolH = h * 0.10f
-            val capH = h * 0.10f
-            val bodyTop = spoolH + capH * 0.7f
-            val bodyH = h - bodyTop - capH * 0.65f
-            val cylLeft = w * 0.10f
-            val cylW = w * 0.80f
-
-            // Protruding top film spool hub
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    listOf(Color(0xFF181818), Color(0xFF565656), Color(0xFF121212)),
-                    startX = (w - spoolW) * 0.5f,
-                    endX = (w + spoolW) * 0.5f
-                ),
-                topLeft = Offset((w - spoolW) * 0.5f, 0f),
-                size = Size(spoolW, spoolH + 4f),
-                cornerRadius = CornerRadius(4f, 4f)
-            )
-            // Top crimp lid
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    listOf(Color(0xFF151515), Color(0xFF4E4E4E), Color(0xFF161616)),
-                    startX = cylLeft - 3f,
-                    endX = cylLeft + cylW + 3f
-                ),
-                topLeft = Offset(cylLeft - 3f, spoolH * 0.75f),
-                size = Size(cylW + 6f, capH),
-                cornerRadius = CornerRadius(5f, 5f)
-            )
-            // Main cylindrical canister wrap with 3D specular highlight
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    colorStops = arrayOf(
-                        0.0f to bodyBase.copy(alpha = 0.75f),
-                        0.22f to bodyBase,
-                        0.38f to Color.White.copy(alpha = 0.35f),
-                        0.55f to bodyBase,
-                        1.0f to bandBottom
-                    ),
-                    startX = cylLeft,
-                    endX = cylLeft + cylW
-                ),
-                topLeft = Offset(cylLeft, bodyTop),
-                size = Size(cylW, bodyH),
-                cornerRadius = CornerRadius(3f, 3f)
-            )
-            // Darkened shading gradient over base so wrap looks genuinely cylindrical
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    colorStops = arrayOf(
-                        0.0f to Color.Black.copy(alpha = 0.28f),
-                        0.25f to Color.Transparent,
-                        0.36f to Color.White.copy(alpha = 0.22f),
-                        0.52f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.34f)
-                    ),
-                    startX = cylLeft,
-                    endX = cylLeft + cylW
-                ),
-                topLeft = Offset(cylLeft, bodyTop),
-                size = Size(cylW, bodyH)
-            )
-            // Top & bottom brand accent band
-            drawRect(
-                color = bandTop,
-                topLeft = Offset(cylLeft, bodyTop),
-                size = Size(cylW, bodyH * 0.24f)
-            )
-            drawRect(
-                color = accentStripe,
-                topLeft = Offset(cylLeft, bodyTop + bodyH * 0.24f),
-                size = Size(cylW, 2.5f)
-            )
-            // Bottom metal cap
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    listOf(Color(0xFF151515), Color(0xFF4B4B4B), Color(0xFF121212)),
-                    startX = cylLeft - 3f,
-                    endX = cylLeft + cylW + 3f
-                ),
-                topLeft = Offset(cylLeft - 3f, bodyTop + bodyH - 2f),
-                size = Size(cylW + 6f, capH),
-                cornerRadius = CornerRadius(5f, 5f)
-            )
-        }
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 10.dp)
-        ) {
-            Spacer(Modifier.weight(0.24f))
-            Text(
-                text = brandTop,
-                color = if (filterId == "kodak_colorplus_200" || filterId == "kodak_ultramax_400") Color(0xFFCA2218) else inkColor,
-                fontSize = 8.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 0.2.sp,
-                maxLines = 1
-            )
-            Text(
-                text = stockTitle,
-                color = inkColor,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 9.5.sp,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Clip
-            )
-            Text(
-                text = isoLabel,
-                color = inkColor.copy(alpha = 0.9f),
-                fontFamily = JetBrainsMonoFontFamily,
-                fontSize = 8.5.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
-            Spacer(Modifier.weight(0.14f))
-        }
-    }
-}
-
-/**
- * Mini Polaroid instant-film swatch card. Uses the latest real Memory photo graded live through
- * the filter's ColorMatrix, or a procedural Canvas emulsion spectrum if no photo exists yet.
- */
-@Composable
-fun PolaroidMiniPresetCard(
-    spec: FilmFilterSpec,
-    titleLine1: String,
-    titleLine2: String,
-    selected: Boolean,
-    latestMemory: MemoryEntity?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val cMat = remember(spec.id) { ColorFilter.colorMatrix(ColorMatrix(spec.colorMatrix)) }
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(6.dp),
-        color = Color(0xFFFAF6EE),
-        shadowElevation = if (selected) 5.dp else 1.5.dp,
-        border = BorderStroke(
-            width = if (selected) 2.5.dp else 1.dp,
-            color = if (selected) Color(0xFFF3B422) else Color(0xFFCBBFA9)
-        ),
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .width(62.dp)
-            .height(78.dp)
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 3.dp)
-        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color(0xFF282624))
-            ) {
-                val latestExists = remember(latestMemory?.editedPath) {
-                    latestMemory != null && File(latestMemory.editedPath).exists()
-                }
-                if (latestExists && latestMemory != null) {
-                    val req = remember(latestMemory.editedPath) {
-                        ImageRequest.Builder(context)
-                            .data(File(latestMemory.editedPath))
-                            .size(120)
-                            .crossfade(false)
-                            .build()
-                    }
-                    Image(
-                        painter = rememberAsyncImagePainter(req),
-                        contentDescription = spec.name,
-                        contentScale = ContentScale.Crop,
-                        colorFilter = cMat,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    // Procedural film emulsion gradient preview (zero hardcoded bitmaps)
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val skyTop = when (spec.id) {
-                            "polaroid_bw" -> Color(0xFFD6D6D6)
-                            "polaroid_retro" -> Color(0xFFE78E5D)
-                            "polaroid_faded" -> Color(0xFFAFC4BC)
-                            "polaroid_dreamy" -> Color(0xFFA9C3EC)
-                            else -> Color(0xFF6DAFE6)
-                        }
-                        val horizon = when (spec.id) {
-                            "polaroid_bw" -> Color(0xFF8C8C8C)
-                            "polaroid_retro" -> Color(0xFFF3C677)
-                            "polaroid_faded" -> Color(0xFFDFD2B8)
-                            "polaroid_dreamy" -> Color(0xFFF6C6D8)
-                            else -> Color(0xFFEBD9AD)
-                        }
-                        val ground = when (spec.id) {
-                            "polaroid_bw" -> Color(0xFF343434)
-                            "polaroid_retro" -> Color(0xFF644335)
-                            "polaroid_faded" -> Color(0xFF727B65)
-                            "polaroid_dreamy" -> Color(0xFF6A846F)
-                            else -> Color(0xFF4F7A46)
-                        }
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                0f to skyTop,
-                                0.62f to horizon,
-                                1f to ground
-                            )
-                        )
-                        drawCircle(
-                            color = if (spec.id == "polaroid_bw") Color.White.copy(alpha = 0.7f)
-                            else Color(0xFFFFE59D).copy(alpha = 0.75f),
-                            radius = size.minDimension * 0.16f,
-                            center = Offset(size.width * 0.68f, size.height * 0.30f)
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = titleLine1,
-                fontSize = 7.5.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Serif,
-                color = Color(0xFF28231E),
-                lineHeight = 8.sp,
-                maxLines = 1
-            )
-            Text(
-                text = titleLine2,
-                fontSize = 7.5.sp,
-                fontWeight = FontWeight.Medium,
-                fontFamily = FontFamily.Serif,
-                color = Color(0xFF443C33),
-                lineHeight = 8.sp,
-                maxLines = 1
+                    .size(width = 2.dp, height = 4.5.dp)
+                    .background(effectiveTint, RoundedCornerShape(topEnd = 1.dp, bottomEnd = 1.dp))
             )
         }
+        Text(
+            text = if (isCharging) "${percent}%+" else "${percent}%",
+            color = effectiveTint,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -690,90 +436,88 @@ fun LiveViewfinderStage(
         // Real hardware GPU OpenGL CameraX or Safe PreviewView feed
         ctrl.livePreviewContent(Modifier.fillMaxSize())
 
-        // In-viewfinder camera recovery overlay (never traps user outside camera shell)
+        // In-viewfinder camera recovery screen (fully opaque M3 surface)
         if (ctrl.cameraError != null) {
+            val colors = MaterialTheme.colorScheme
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF141312).copy(alpha = 0.92f))
-                    .padding(16.dp),
+                    .background(colors.surfaceContainerLow)
+                    .padding(20.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.PhotoCamera,
-                        contentDescription = null,
-                        tint = Color(0xFFF3B422),
-                        modifier = Modifier.size(30.dp)
-                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.primaryContainer,
+                        modifier = Modifier.size(56.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.PhotoCamera,
+                                contentDescription = null,
+                                tint = colors.onPrimaryContainer,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = "Viewfinder Interrupted",
-                        color = Color.White,
+                        color = colors.onSurface,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center
                     )
                     Text(
                         text = ctrl.cameraError,
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = colors.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                         textAlign = TextAlign.Center,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(2.dp))
-                    if (ctrl.prefs.cameraBodyStyle != CameraBodyStyle.DEFAULT_CAMERA) {
-                        Button(
-                            onClick = ctrl.onSwitchToDefaultCamera,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .fillMaxWidth(0.86f)
-                                .testTag("switch_default_camera_button")
-                        ) {
-                            Text("Use Default Camera", fontWeight = FontWeight.Bold)
-                        }
-                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
+                        Button(
                             onClick = ctrl.onRetryCamera,
                             shape = CircleShape,
                             modifier = Modifier.testTag("retry_camera_button")
                         ) {
-                            Icon(Icons.Outlined.RestartAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Retry", color = Color.White)
+                            Text("Retry")
                         }
                         OutlinedButton(
                             onClick = ctrl.onImportPhoto,
                             shape = CircleShape,
                             modifier = Modifier.testTag("camera_import_fallback_button")
                         ) {
-                            Text("Import Photo", color = Color.White)
+                            Text("Import Photo")
                         }
                     }
                 }
             }
-        } else if (ctrl.isSafePreviewActive && ctrl.prefs.cameraBodyStyle != CameraBodyStyle.DEFAULT_CAMERA) {
+        } else if (ctrl.isSafePreviewActive) {
             Surface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.52f),
+                color = MaterialTheme.colorScheme.secondaryContainer,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(10.dp)
             ) {
                 Text(
                     text = "SAFE PREVIEW",
-                    color = Color(0xFF81E6A6),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 8.5.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
         }
@@ -821,6 +565,21 @@ fun LiveViewfinderStage(
             }
         }
 
+        // Theme-paradigm HUD (Pro Master, Master Rangefinder, Retro 90s)
+        ParadigmViewfinderOverlay(
+            paradigm = com.example.ui.theme.MemoriesssThemeSpec.uiParadigm,
+            isVideoMode = ctrl.captureMode == CameraCaptureMode.VIDEO,
+            isRecording = ctrl.isRecordingVideo,
+            proIso = ctrl.proIso,
+            proKelvin = ctrl.proKelvin,
+            exposureBias = ctrl.exposureBias,
+            memoryCount = ctrl.memoriesCount,
+            videoConfig = ctrl.videoConfig,
+            batteryPercent = ctrl.batteryPercent,
+            batteryIsCharging = ctrl.batteryIsCharging,
+            modifier = Modifier.fillMaxSize()
+        )
+
         // Top HUD slots customized per camera body
         Row(
             modifier = Modifier
@@ -839,33 +598,17 @@ fun LiveViewfinderStage(
                     Surface(
                         onClick = ctrl.onClearFocusLock,
                         shape = CircleShape,
-                        color = Color(0xFFF3B422),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Icon(Icons.Outlined.Lock, contentDescription = "Unlock AF", tint = Color.Black, modifier = Modifier.size(12.dp))
+                            Icon(Icons.Outlined.Lock, contentDescription = "Unlock AF", tint = MaterialTheme.colorScheme.onTertiaryContainer, modifier = Modifier.size(12.dp))
                             Spacer(Modifier.width(3.dp))
-                            Text("AE/AF", color = Color.Black, fontFamily = JetBrainsMonoFontFamily, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Text("AE/AF", color = MaterialTheme.colorScheme.onTertiaryContainer, fontFamily = JetBrainsMonoFontFamily, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         }
-                    }
-                }
-                if (ctrl.zoomRatio > 1.04f || ctrl.zoomRatio < 0.96f) {
-                    Surface(
-                        onClick = { ctrl.onZoomChange(1f) },
-                        shape = CircleShape,
-                        color = Color.Black.copy(alpha = 0.56f)
-                    ) {
-                        Text(
-                            text = String.format(Locale.US, "%.1f×", ctrl.zoomRatio),
-                            color = Color.White,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
                     }
                 }
                 topRightSlot?.invoke()
@@ -879,14 +622,19 @@ fun LiveViewfinderStage(
             durationMs = ctrl.videoDurationMs,
             audioPeak = ctrl.videoAudioPeak,
             audioEnabled = ctrl.videoConfig.recordAudio && ctrl.hasAudioPermission,
+            actualFps = if (ctrl.recordingFps > 0.5f) ctrl.recordingFps else ctrl.livePreviewFps,
+            targetFps = ctrl.videoConfig.fps,
             onTogglePause = ctrl.onTogglePauseVideo,
             modifier = Modifier.align(Alignment.BottomCenter)
         )
 
-        // Panorama frame progress & stitch pill
-        if (ctrl.captureMode == CameraCaptureMode.PANORAMA && ctrl.panoramaFrames.isNotEmpty()) {
+        // Panorama & 360° frame progress & stitch pill (Opaque M3 surface)
+        if (ctrl.captureMode.isPanoramaFamily && ctrl.panoramaFrames.isNotEmpty()) {
+            val maxPanoFrames = if (ctrl.captureMode == CameraCaptureMode.PANO_360) 6 else 4
+            val colors = MaterialTheme.colorScheme
             Surface(
-                color = Color.Black.copy(alpha = 0.72f),
+                color = colors.surfaceContainerHigh,
+                border = BorderStroke(1.dp, colors.outlineVariant),
                 shape = CircleShape,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -898,28 +646,52 @@ fun LiveViewfinderStage(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        "PANO ${ctrl.panoramaFrames.size}/4",
-                        color = Color.White,
+                        "${ctrl.captureMode.badge} ${ctrl.panoramaFrames.size}/$maxPanoFrames",
+                        color = colors.onSurface,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
                     )
                     if (ctrl.panoramaFrames.size >= 2) {
-                        Surface(onClick = ctrl.onFinishPanorama, shape = CircleShape, color = Color(0xFF42A868)) {
-                            Text("Stitch", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                        Surface(onClick = ctrl.onFinishPanorama, shape = CircleShape, color = colors.primary) {
+                            Text("Stitch", color = colors.onPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                     }
-                    Surface(onClick = ctrl.onCancelPanorama, shape = CircleShape, color = Color.White.copy(alpha = 0.16f)) {
-                        Text("Clear", color = Color.White, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                    Surface(onClick = ctrl.onCancelPanorama, shape = CircleShape, color = colors.secondaryContainer) {
+                        Text("Clear", color = colors.onSecondaryContainer, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                     }
                 }
             }
         }
 
-        // Photo Booth multi-cut progress pill
-        if (ctrl.captureMode == CameraCaptureMode.BOOTH && !ctrl.isRecordingVideo) {
+        // Double Exposure 1/2 -> 2/2 blend badge
+        if (ctrl.captureMode == CameraCaptureMode.DOUBLE_EXPOSURE && !ctrl.isRecordingVideo) {
+            val colors = MaterialTheme.colorScheme
             Surface(
-                color = Color.Black.copy(alpha = 0.65f),
+                color = if (ctrl.doubleExposureReady) colors.primaryContainer else colors.surfaceContainerHigh,
+                border = BorderStroke(1.dp, if (ctrl.doubleExposureReady) colors.primary else colors.outlineVariant),
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp)
+            ) {
+                Text(
+                    text = if (ctrl.doubleExposureReady) "DBL EXP 1/2 · Shoot 2nd Frame" else "DBL EXP · Shoot 1st Frame",
+                    color = if (ctrl.doubleExposureReady) colors.onPrimaryContainer else colors.onSurface,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        // Photo Booth multi-cut progress pill (Opaque M3 surface)
+        if (ctrl.captureMode == CameraCaptureMode.BOOTH && !ctrl.isRecordingVideo) {
+            val colors = MaterialTheme.colorScheme
+            Surface(
+                color = colors.surfaceContainerHigh,
+                border = BorderStroke(1.dp, colors.outlineVariant),
                 shape = CircleShape,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -932,7 +704,7 @@ fun LiveViewfinderStage(
                 ) {
                     Text(
                         text = if (ctrl.isBoothRunning) "SHOT ${ctrl.boothCapturedCount + 1}/${ctrl.boothTargetShots}" else "STRIP",
-                        color = Color.White,
+                        color = colors.onSurface,
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold
@@ -942,11 +714,11 @@ fun LiveViewfinderStage(
                         Surface(
                             onClick = { if (!ctrl.isBoothRunning) ctrl.onSelectBoothCount(count) },
                             shape = CircleShape,
-                            color = if (active) Color(0xFFF3B422) else Color.White.copy(alpha = 0.15f)
+                            color = if (active) colors.primary else colors.surfaceContainerHighest
                         ) {
                             Text(
                                 text = "$count",
-                                color = if (active) Color.Black else Color.White,
+                                color = if (active) colors.onPrimary else colors.onSurface,
                                 fontFamily = JetBrainsMonoFontFamily,
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -976,23 +748,24 @@ fun LiveViewfinderStage(
             )
         }
 
-        // Timer countdown overlay
+        // Timer countdown badge (Opaque M3 surface)
         AnimatedVisibility(
             visible = ctrl.isCountingDown && ctrl.countdownRemaining > 0,
             enter = fadeIn(tween(120)),
             exit = fadeOut(tween(120)),
             modifier = Modifier.align(Alignment.Center)
         ) {
+            val colors = MaterialTheme.colorScheme
             Surface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.62f),
-                border = BorderStroke(2.dp, Color.White.copy(alpha = 0.85f)),
+                color = colors.primaryContainer,
+                border = BorderStroke(2.dp, colors.primary),
                 modifier = Modifier.size(84.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = "${ctrl.countdownRemaining}",
-                        color = Color.White,
+                        color = colors.onPrimaryContainer,
                         fontSize = 36.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = JetBrainsMonoFontFamily
@@ -1001,18 +774,19 @@ fun LiveViewfinderStage(
             }
         }
 
-        // Night stack or burst progress badge
+        // Night stack or burst progress badge (Opaque M3 surface)
         if (ctrl.nightStackProgress > 0 || ctrl.isBursting) {
+            val colors = MaterialTheme.colorScheme
             Surface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.7f),
+                color = colors.inverseSurface,
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(top = 64.dp)
             ) {
                 Text(
                     text = if (ctrl.isBursting) "BURST ${ctrl.burstCount}/10" else "NIGHT STACK ${ctrl.nightStackProgress}/3",
-                    color = Color(0xFFF3B422),
+                    color = colors.inversePrimary,
                     fontFamily = JetBrainsMonoFontFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -1049,7 +823,6 @@ fun CameraSharedModals(
     showModeSheet: Boolean,
     onDismissModeSheet: () -> Unit,
     initialSettingsSection: Int = 0, // 0=All/Settings, 1=Manual/Exposure, 2=Video Specs
-    onSelectBodyStyle: (CameraBodyStyle) -> Unit,
     onSetGridMode: (GridMode) -> Unit,
     onSetFocusMode: (FocusModeOption) -> Unit,
     onManualFocusNormChange: (Float) -> Unit,
@@ -1078,7 +851,10 @@ fun CameraSharedModals(
     onRequestAudioPermission: () -> Unit,
     onSaveCustomRecipe: (String) -> Unit,
     onSaveQuickSetup: (String) -> Unit,
-    onApplyQuickSetup: (com.example.data.model.SavedSettingsProfile) -> Unit
+    onApplyQuickSetup: (com.example.data.model.SavedSettingsProfile) -> Unit,
+    onToggleUnlock60Fps: (Boolean) -> Unit = {},
+    onSelectStabilizationMode: (VideoStabilizationMode) -> Unit = {},
+    onSelectShootOrientation: (ShootOrientation) -> Unit = {}
 ) {
     val colors = MaterialTheme.colorScheme
     val view = LocalView.current
@@ -1201,7 +977,7 @@ fun CameraSharedModals(
                                                 .size(34.dp)
                                                 .clip(CircleShape)
                                                 .background(spec.previewColor)
-                                                .border(1.dp, Color.Black.copy(alpha = 0.25f), CircleShape)
+                                                .border(1.dp, colors.outline, CircleShape)
                                         )
                                         Spacer(Modifier.height(6.dp))
                                         Text(
@@ -1434,7 +1210,7 @@ fun CameraSharedModals(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Camera Controls & Body", style = MaterialTheme.typography.titleLarge)
+                        Text("Camera Controls & Lab", style = MaterialTheme.typography.titleLarge)
                         Text(ctrl.caps.lensSpecLabel, fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, color = colors.onSurfaceVariant)
                     }
                     FilledTonalBadgeButton(
@@ -1445,7 +1221,7 @@ fun CameraSharedModals(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = settingsTab == 0, onClick = { settingsTab = 0 }, label = { Text("Body & Optics") })
+                    FilterChip(selected = settingsTab == 0, onClick = { settingsTab = 0 }, label = { Text("Optics & Setup") })
                     FilterChip(selected = settingsTab == 1, onClick = { settingsTab = 1 }, label = { Text("Manual / EV") })
                     FilterChip(selected = settingsTab == 2, onClick = { settingsTab = 2 }, label = { Text("Cinema Video") })
                 }
@@ -1459,68 +1235,6 @@ fun CameraSharedModals(
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("CAMERA BODY DESIGN", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CameraBodyStyle.entries.chunked(2).forEach { rowBodies ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        rowBodies.forEach { body ->
-                                            val selected = ctrl.prefs.cameraBodyStyle == body
-                                            Surface(
-                                                onClick = {
-                                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                                    onSelectBodyStyle(body)
-                                                },
-                                                shape = RoundedCornerShape(16.dp),
-                                                color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
-                                                border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .testTag("modal_camera_body_${body.id}")
-                                            ) {
-                                                Column(
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                                                ) {
-                                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                        val accentDots = when (body) {
-                                                            CameraBodyStyle.KODAK_VINTAGE -> listOf(Color(0xFFEEDBBE), Color(0xFF9E2D20), Color(0xFFF3B221))
-                                                            CameraBodyStyle.POLAROID_INSTANT -> listOf(Color(0xFFE53935), Color(0xFFFDD835), Color(0xFF1E88E5))
-                                                            CameraBodyStyle.FUJIFILM_CLASSIC -> listOf(Color(0xFFEFE6D5), Color(0xFF1F4E37), Color(0xFFD6C6AC))
-                                                            CameraBodyStyle.DEFAULT_CAMERA -> listOf(Color(0xFF16191F), Color(0xFF81E6A6), Color(0xFFFFFFFF))
-                                                        }
-                                                        accentDots.forEach { dot ->
-                                                            Box(Modifier.size(10.dp).clip(CircleShape).background(dot).border(0.5.dp, Color.Black.copy(alpha = 0.25f), CircleShape))
-                                                        }
-                                                    }
-                                                    Spacer(Modifier.height(6.dp))
-                                                    Text(
-                                                        body.title,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = FontWeight.Bold,
-                                                        textAlign = TextAlign.Center,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        body.subtitle,
-                                                        fontSize = 9.5.sp,
-                                                        color = colors.onSurfaceVariant,
-                                                        textAlign = TextAlign.Center,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        repeat(2 - rowBodies.size) { Spacer(Modifier.weight(1f)) }
-                                    }
-                                }
-                            }
-
-                            HorizontalDivider()
                             Text("ASPECT RATIO", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 val ratios = listOf(
@@ -1748,8 +1462,12 @@ fun CameraSharedModals(
                             config = ctrl.videoConfig,
                             hasAudioPermission = ctrl.hasAudioPermission,
                             hapticsEnabled = ctrl.prefs.hapticsEnabled,
+                            isPortraitOrientation = ctrl.effectiveIsPortrait,
                             onUpdateConfig = onUpdateVideoConfig,
                             onRequestAudioPermission = onRequestAudioPermission,
+                            onToggleUnlock60Fps = onToggleUnlock60Fps,
+                            onSelectStabilizationMode = onSelectStabilizationMode,
+                            onSelectShootOrientation = onSelectShootOrientation,
                             onClose = onDismissSettingsSheet
                         )
                     }
@@ -1758,9 +1476,14 @@ fun CameraSharedModals(
         }
     }
 
-    // 3. SHOOTING MODE PICKER SHEET
+    // 3. CATEGORIZED 36-MODE CREATIVE PICKER SHEET (V8.9ULTRAELITE)
     if (showModeSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var selectedCategory by remember { mutableStateOf(CameraModeCategory.ALL) }
+        val filteredModes = remember(selectedCategory) {
+            if (selectedCategory == CameraModeCategory.ALL) CameraCaptureMode.entries
+            else CameraCaptureMode.entries.filter { it.category == selectedCategory }
+        }
         ModalBottomSheet(
             onDismissRequest = onDismissModeSheet,
             sheetState = sheetState,
@@ -1770,59 +1493,150 @@ fun CameraSharedModals(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 26.dp),
+                    .padding(bottom = 22.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Select Camera Mode", style = MaterialTheme.typography.titleLarge)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CameraCaptureMode.entries.chunked(3).forEach { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Camera Modes", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            "${filteredModes.size} of ${CameraCaptureMode.entries.size} unique creative modes",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                    Surface(shape = CircleShape, color = colors.primaryContainer) {
+                        Text(
+                            text = "V8.9",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items(CameraModeCategory.entries) { cat ->
+                        val active = selectedCategory == cat
+                        Surface(
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                selectedCategory = cat
+                            },
+                            shape = CircleShape,
+                            color = if (active) colors.primary else colors.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, if (active) colors.primary else colors.outlineVariant),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("mode_cat_${cat.name.lowercase()}")
                         ) {
-                            row.forEach { mode ->
-                                val selected = ctrl.captureMode == mode
-                                Surface(
-                                    onClick = {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        ctrl.onSelectCaptureMode(mode)
-                                        onDismissModeSheet()
-                                    },
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
-                                    border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp)
-                                    ) {
-                                        Text(
-                                            mode.label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (selected) colors.onPrimaryContainer else colors.onSurface
-                                        )
-                                        Text(
-                                            mode.badge,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontSize = 9.sp,
-                                            color = if (selected) colors.primary else colors.onSurfaceVariant
-                                        )
-                                    }
-                                }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = cat.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) colors.onPrimary else colors.onSurface,
+                                    maxLines = 1
+                                )
                             }
-                            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
+
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 142.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 180.dp, max = 380.dp)
+                ) {
+                    items(filteredModes, key = { it.name }) { mode ->
+                        val selected = ctrl.captureMode == mode
+                        Surface(
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                ctrl.onSelectCaptureMode(mode)
+                                onDismissModeSheet()
+                            },
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (selected) colors.primaryContainer else colors.surfaceContainerHigh,
+                            border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 66.dp)
+                                .animateItem()
+                                .testTag("picker_mode_${mode.name.lowercase()}")
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        mode.badge,
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) colors.primary else colors.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            Icons.Outlined.Check,
+                                            contentDescription = "Selected mode",
+                                            tint = colors.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    mode.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) colors.onPrimaryContainer else colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    mode.tagline,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontSize = 10.5.sp,
+                                    color = if (selected) colors.onPrimaryContainer.copy(alpha = 0.85f) else colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
                 OutlinedButton(
                     onClick = {
                         onDismissModeSheet()
                         ctrl.onImportPhoto()
                     },
                     shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("mode_sheet_import_button")
                 ) {
                     Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))

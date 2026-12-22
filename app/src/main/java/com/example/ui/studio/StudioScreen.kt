@@ -215,6 +215,14 @@ private fun resolveCaptionFontFamily(font: CaptionFontOption): FontFamily = when
     CaptionFontOption.OUTFIT -> OutfitFontFamily
     CaptionFontOption.SPACE_GROTESK -> SpaceGroteskFontFamily
     CaptionFontOption.UNBOUNDED -> UnboundedFontFamily
+    CaptionFontOption.OSWALD -> com.example.ui.theme.OswaldFontFamily
+    CaptionFontOption.BEBAS_NEUE -> com.example.ui.theme.BebasNeueFontFamily
+    CaptionFontOption.CINZEL -> com.example.ui.theme.CinzelFontFamily
+    CaptionFontOption.BODONI_MODA -> com.example.ui.theme.BodoniModaFontFamily
+    CaptionFontOption.RIGHTEOUS -> com.example.ui.theme.RighteousFontFamily
+    CaptionFontOption.PERMANENT_MARKER -> com.example.ui.theme.PermanentMarkerFontFamily
+    CaptionFontOption.VT323 -> com.example.ui.theme.Vt323FontFamily
+    CaptionFontOption.SILKSCREEN -> com.example.ui.theme.SilkscreenFontFamily
 }
 
 @Composable
@@ -759,7 +767,7 @@ fun StudioScreen(
                                 previewOffsetY = 0f
                             },
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+                            color = MaterialTheme.colorScheme.primaryContainer,
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Text(
@@ -773,7 +781,7 @@ fun StudioScreen(
                     }
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.88f),
+                        color = MaterialTheme.colorScheme.inverseSurface,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .pointerInput(Unit) {

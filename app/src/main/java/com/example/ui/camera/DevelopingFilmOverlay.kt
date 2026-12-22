@@ -700,8 +700,8 @@ fun DevelopingFilmOverlay(
                                 Surface(
                                     onClick = { playMotionLive = !playMotionLive },
                                     shape = CircleShape,
-                                    color = Color.Black.copy(alpha = 0.62f),
-                                    border = BorderStroke(1.dp, if (playMotionLive) Color(0xFF60D394) else Color.White.copy(alpha = 0.35f)),
+                                    color = Color(0xFF18191E),
+                                    border = BorderStroke(1.dp, if (playMotionLive) Color(0xFF60D394) else Color(0xFF5A5F6D)),
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
                                         .padding(10.dp)
@@ -890,8 +890,8 @@ fun DevelopingFilmOverlay(
                             Surface(
                                 onClick = { showZoomInspector = true },
                                 shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.62f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                color = Color(0xFF18191E),
+                                border = BorderStroke(1.dp, Color(0xFF494D58)),
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(10.dp)
@@ -1375,7 +1375,11 @@ fun DevelopingFilmOverlay(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Also save to device Gallery", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Saves a copy in Pictures/Memoriesss",
+                                if (state.motionFramePaths.size >= 2) {
+                                    "Saves genuine MotionCore Live Photo (JPEG+MP4) to Pictures/Memoriesss"
+                                } else {
+                                    "Saves a copy in Pictures/Memoriesss"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1508,6 +1512,7 @@ fun DevelopingFilmOverlay(
                         when {
                             state.isSaving -> "Saving…"
                             exportWithoutFrame -> "Save Clean"
+                            state.motionFramePaths.size >= 2 -> "Save Live"
                             else -> "Save"
                         },
                         fontWeight = FontWeight.Bold,
@@ -1638,8 +1643,8 @@ fun PostCaptureZoomDialog(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                    color = Color(0xFF18191E),
+                    border = BorderStroke(1.dp, Color(0xFF494D58))
                 ) {
                     Text(
                         text = String.format(Locale.US, "%.1f× INSPECT", scale),
@@ -1655,8 +1660,8 @@ fun PostCaptureZoomDialog(
                         Surface(
                             onClick = { showRawOriginal = !showRawOriginal },
                             shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                            color = Color(0xFF18191E),
+                            border = BorderStroke(1.dp, Color(0xFF494D58)),
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Text(
@@ -1672,7 +1677,7 @@ fun PostCaptureZoomDialog(
                         onClick = onDismiss,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.65f))
+                            .background(Color(0xFF18191E))
                     ) {
                         Icon(Icons.Outlined.Close, contentDescription = "Close zoom view", tint = Color.White)
                     }
@@ -1691,7 +1696,7 @@ fun PostCaptureZoomDialog(
                     Surface(
                         onClick = { playLive = !playLive },
                         shape = CircleShape,
-                        color = if (playLive) Color(0xFF60D394) else Color.Black.copy(alpha = 0.7f),
+                        color = if (playLive) Color(0xFF60D394) else Color(0xFF18191E),
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Text(
@@ -1712,8 +1717,8 @@ fun PostCaptureZoomDialog(
                             if (z <= 1f) offset = Offset.Zero
                         },
                         shape = CircleShape,
-                        color = if (active) Color(0xFFE6A24C) else Color.Black.copy(alpha = 0.7f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                        color = if (active) Color(0xFFE6A24C) else Color(0xFF18191E),
+                        border = BorderStroke(1.dp, Color(0xFF494D58)),
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Text(
@@ -1954,7 +1959,7 @@ fun ManualCropEditorDialog(
                             Surface(
                                 onClick = presets[idx].second,
                                 shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.12f),
+                                color = Color(0xFF2B2D35),
                                 modifier = Modifier.minimumInteractiveComponentSize().height(40.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
@@ -1971,7 +1976,7 @@ fun ManualCropEditorDialog(
                         OutlinedButton(
                             onClick = { rotationSteps = (rotationSteps + 1) % 4 },
                             shape = CircleShape,
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                            border = BorderStroke(1.dp, Color(0xFF5A5F6D)),
                             modifier = Modifier.weight(1f).height(48.dp)
                         ) {
                             Icon(Icons.Outlined.Rotate90DegreesCw, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))

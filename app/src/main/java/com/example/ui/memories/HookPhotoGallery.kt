@@ -370,7 +370,7 @@ private fun HangingHookPhotoCard(
             // Hanging Polaroid card
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = colors.surfaceContainerLowest,
+                color = colors.surfaceContainerHigh,
                 shadowElevation = 2.dp,
                 tonalElevation = 0.dp,
                 border = BorderStroke(1.dp, colors.outlineVariant),

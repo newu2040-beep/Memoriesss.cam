@@ -34,37 +34,52 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoDelete
 import androidx.compose.material.icons.outlined.BookmarkAdded
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -74,6 +89,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -84,8 +100,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.media.CameraSoundStyle
 import com.example.data.media.MemoriesssSoundEngine
 import com.example.data.media.PrintSoundStyle
+import com.example.data.media.formatStorageSize
 import com.example.data.model.AspectRatioOption
-import com.example.data.model.CameraBodyStyle
+import com.example.data.model.AutoCleanupScope
 import com.example.data.model.CameraMegapixelOption
 import com.example.data.model.ExportFormat
 import com.example.data.model.ExportQuality
@@ -94,7 +111,9 @@ import com.example.data.model.FocusModeOption
 import com.example.data.model.FrameStyle
 import com.example.data.model.GrainTextureStyle
 import com.example.data.model.GridMode
+import com.example.data.model.ShootOrientation
 import com.example.data.model.TimerOption
+import com.example.data.model.VideoStabilizationMode
 import com.example.data.model.aspectRatioDisplayLabel
 import com.example.ui.MemoriesssViewModel
 import com.example.ui.components.ExpressiveBurstShape
@@ -106,12 +125,18 @@ import com.example.ui.components.ExpressivePolygonShape
 import com.example.ui.components.ExpressiveScallopShape
 import com.example.ui.components.ExpressiveSectionHeader
 import com.example.ui.components.ExpressiveSquircleShape
+import com.example.ui.components.ExpressiveWavyProgress
 import com.example.ui.theme.AppFontStyle
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MemoriesssMotion
 import com.example.ui.theme.MemoriesssThemeId
 import com.example.ui.theme.MemoriesssThemeSpec
 import com.example.ui.theme.ThemeMode
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.roundToInt
 
 private val LightBurstShape = ExpressiveBurstShape(points = 10, waveDepth = 0.13f)
@@ -119,6 +144,7 @@ private val DarkCloverShape = ExpressiveCloverShape(lobes = 4, waveDepth = 0.14f
 private val SystemPolygonShape = ExpressivePolygonShape(sides = 6, roundness = 0.12f)
 private val SelectedBadgeShape = ExpressiveScallopShape(lobes = 8, waveDepth = 0.10f)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: MemoriesssViewModel,
@@ -127,9 +153,18 @@ fun SettingsScreen(
     val styleSpec = MemoriesssThemeSpec
     val colors = MaterialTheme.colorScheme
     val view = LocalView.current
+    val uriHandler = LocalUriHandler.current
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val storageSnapshot by viewModel.storageSnapshot.collectAsStateWithLifecycle()
+    val hardwareSnapshot by viewModel.hardwareSnapshot.collectAsStateWithLifecycle()
     var watermarkDraft by remember(prefs.watermarkText) { mutableStateOf(prefs.watermarkText) }
     var showSaveProfileDialog by remember { mutableStateOf(false) }
+    var showCleanupDatePicker by remember { mutableStateOf(false) }
+    var showCleanupTimePicker by remember { mutableStateOf(false) }
+    var showCleanNowConfirm by remember { mutableStateOf(false) }
+    var pickedDateUtcMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var cleanupScopeDraft by remember(prefs.autoCleanupScope) { mutableStateOf(prefs.autoCleanupScope) }
+    var cleanupKeepFavsDraft by remember(prefs.autoCleanupKeepFavorites) { mutableStateOf(prefs.autoCleanupKeepFavorites) }
 
     LazyColumn(
         contentPadding = PaddingValues(
@@ -164,107 +199,12 @@ fun SettingsScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
-                            text = "V4.1",
+                            text = "v8.9",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
                             color = colors.onPrimaryContainer
                         )
-                    }
-                }
-            }
-        }
-
-        // CAMERA INTERFACE DESIGN — 3 Tactile Analog Camera Bodies (Independent of App Theme)
-        item {
-            ExpressiveSectionHeader(
-                title = "CAMERA INTERFACE DESIGN",
-                badgeText = prefs.cameraBodyStyle.title
-            )
-            Spacer(Modifier.height(10.dp))
-            ExpressiveGroupedCard(index = 0, count = 1) {
-                Text("Choose your physical camera shell", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Each camera changes the entire shutter, film carousel, typography & shooting experience",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant
-                )
-                Spacer(Modifier.height(12.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CameraBodyStyle.entries.chunked(2).forEach { rowBodies ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            rowBodies.forEach { body ->
-                                val selected = prefs.cameraBodyStyle == body
-                                val (shellBg, accent1, accent2, inkColor) = when (body) {
-                                    CameraBodyStyle.KODAK_VINTAGE -> listOf(Color(0xFFEEDBBE), Color(0xFF9E2D20), Color(0xFFF3B221), Color(0xFF261E18))
-                                    CameraBodyStyle.POLAROID_INSTANT -> listOf(Color(0xFFF3EDE1), Color(0xFFE53935), Color(0xFF1E88E5), Color(0xFF22201E))
-                                    CameraBodyStyle.FUJIFILM_CLASSIC -> listOf(Color(0xFFEBE0CC), Color(0xFF1F4E37), Color(0xFFCBB898), Color(0xFF1D3326))
-                                    CameraBodyStyle.DEFAULT_CAMERA -> listOf(Color(0xFF181B22), Color(0xFF81E6A6), Color(0xFF60A5FA), Color(0xFFF8FAFC))
-                                }
-                                Surface(
-                                    onClick = {
-                                        if (prefs.hapticsEnabled) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        viewModel.setCameraBodyStyle(body, switchStarterFilm = true)
-                                    },
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = shellBg,
-                                    shadowElevation = if (selected) 4.dp else 0.dp,
-                                    border = BorderStroke(
-                                        width = if (selected) 2.5.dp else 1.dp,
-                                        color = if (selected) colors.primary else colors.outlineVariant
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("camera_body_card_${body.id}")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Box(Modifier.size(11.dp).clip(CircleShape).background(accent1))
-                                                Box(Modifier.size(11.dp).clip(CircleShape).background(accent2))
-                                            }
-                                            if (selected) {
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = colors.primary,
-                                                    modifier = Modifier.size(20.dp)
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(Icons.Outlined.Check, contentDescription = "Selected", tint = Color.White, modifier = Modifier.size(12.dp))
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        Text(
-                                            text = body.title,
-                                            color = inkColor,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = body.tagline,
-                                            color = inkColor.copy(alpha = 0.72f),
-                                            fontSize = 10.sp,
-                                            lineHeight = 13.sp,
-                                            maxLines = 2
-                                        )
-                                    }
-                                }
-                            }
-                            repeat(2 - rowBodies.size) { Spacer(Modifier.weight(1f)) }
-                        }
                     }
                 }
             }
@@ -398,7 +338,7 @@ fun SettingsScreen(
                                     id.paradigmTag?.let { pTag ->
                                         Surface(
                                             shape = CircleShape,
-                                            color = id.swatchPrimary.copy(alpha = 0.16f),
+                                            color = id.swatchPrimary,
                                             modifier = Modifier.padding(bottom = 4.dp)
                                         ) {
                                             Text(
@@ -406,13 +346,19 @@ fun SettingsScreen(
                                                 fontFamily = JetBrainsMonoFontFamily,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 8.5.sp,
-                                                color = id.swatchPrimary,
+                                                color = Color.White,
                                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
                                     Text(id.title, color = textInk, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, maxLines = 1)
-                                    Text(id.subtitle, color = textInk.copy(alpha = 0.72f), fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2)
+                                    Text(
+                                        id.subtitle,
+                                        color = if (id.isDarkSwatch) Color(0xFFD0D5DF) else Color(0xFF4B4742),
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp,
+                                        maxLines = 2
+                                    )
                                 }
                             }
                         }
@@ -425,7 +371,7 @@ fun SettingsScreen(
         item {
             ExpressiveSectionHeader(
                 title = "EXPRESSIVE TYPOGRAPHY",
-                badgeText = prefs.appFontStyle.label
+                badgeText = "${AppFontStyle.entries.size} · ${prefs.appFontStyle.label}"
             )
             Spacer(Modifier.height(10.dp))
             ExpressiveGroupedCard(index = 0, count = 1) {
@@ -500,7 +446,7 @@ fun SettingsScreen(
                                     fontSize = 10.5.sp,
                                     lineHeight = 13.sp,
                                     maxLines = 2,
-                                    color = if (selected) colors.onPrimaryContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant
+                                    color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
                                 )
                             }
                         }
@@ -755,6 +701,38 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Text("Shooting Orientation", style = MaterialTheme.typography.titleSmall)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        items(ShootOrientation.entries) { orient ->
+                            ExpressiveMorphChip(
+                                selected = prefs.shootOrientation == orient,
+                                onClick = { viewModel.setShootOrientation(orient) },
+                                label = orient.label,
+                                hapticsEnabled = prefs.hapticsEnabled,
+                                modifier = Modifier.testTag("settings_orientation_${orient.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    SwitchRow(
+                        title = "Unlock 60fps Video",
+                        subtitle = "Enable high-speed 60fps cinema mode across supported sensors & encoders",
+                        checked = prefs.unlock60fps,
+                        onCheckedChange = { viewModel.setUnlock60Fps(it) }
+                    )
+                    Text("Default Video Stabilization", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        items(VideoStabilizationMode.entries) { stab ->
+                            ExpressiveMorphChip(
+                                selected = prefs.videoStabilizationMode == stab,
+                                onClick = { viewModel.setVideoStabilizationMode(stab) },
+                                label = stab.label,
+                                hapticsEnabled = prefs.hapticsEnabled,
+                                modifier = Modifier.testTag("settings_stab_${stab.name.lowercase()}")
+                            )
+                        }
+                    }
                 }
 
                 // Sharpen, Noise Grain Texture, Sound & Haptics
@@ -873,8 +851,11 @@ fun SettingsScreen(
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    SwitchRow("Show viewfinder zoom overlay", "Display quick lens pills & live zoom readout on camera", prefs.showZoomOverlay) {
+                    SwitchRow("Show camera zoom slider", "Display clean zoom slider below camera viewfinder", prefs.showZoomOverlay) {
                         viewModel.setShowZoomOverlay(it)
+                    }
+                    SwitchRow("Hide floating navigation bar", "Collapse bottom pill bar into a tiny draggable restore button", prefs.navBarHidden) {
+                        viewModel.setNavBarHidden(it)
                     }
                     SwitchRow("Haptic feedback", "Crisp spring & shutter vibration cues across UI", prefs.hapticsEnabled) {
                         viewModel.setHapticsEnabled(it)
@@ -1002,6 +983,391 @@ fun SettingsScreen(
             }
         }
 
+        // Device Local Storage Backend & Custom Auto Clean-Up
+        item {
+            val dateTimeFormatter = remember { SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault()) }
+            val scheduledLabel = remember(prefs.autoCleanupEnabled, prefs.autoCleanupTriggerAtMs) {
+                if (prefs.autoCleanupEnabled && prefs.autoCleanupTriggerAtMs > 0L) {
+                    dateTimeFormatter.format(Date(prefs.autoCleanupTriggerAtMs))
+                } else {
+                    "Not scheduled"
+                }
+            }
+            ExpressiveSectionHeader(
+                title = "LOCAL STORAGE & AUTO CLEAN-UP",
+                badgeText = "${formatStorageSize(storageSnapshot.deviceAvailableBytes)} free"
+            )
+            Spacer(Modifier.height(10.dp))
+            ExpressiveGroupedCard(index = 0, count = 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = ExpressiveSquircleShape(power = 3.0f),
+                            color = colors.primaryContainer,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.Storage, contentDescription = null, tint = colors.onPrimaryContainer)
+                            }
+                        }
+                        Column {
+                            Text("Device Storage (Real-Time)", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "${formatStorageSize(storageSnapshot.deviceUsedBytes)} used of ${formatStorageSize(storageSnapshot.deviceTotalBytes)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${(storageSnapshot.deviceUsedFraction * 100f).roundToInt()}%",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = colors.primary
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                ExpressiveWavyProgress(
+                    progress = storageSnapshot.deviceUsedFraction,
+                    activeColor = if (storageSnapshot.deviceUsedFraction > 0.88f) colors.error else colors.primary,
+                    trackColor = colors.surfaceContainerHighest
+                )
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(styleSpec.cardCorner * 0.72f),
+                    color = colors.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Memoriesss Local Vault", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = formatStorageSize(storageSnapshot.appTotalBytes),
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = colors.primary
+                            )
+                        }
+                        Text(
+                            text = "Photos: ${storageSnapshot.photoCount} (${formatStorageSize(storageSnapshot.appPhotosBytes)}) · Videos: ${storageSnapshot.videoCount} (${formatStorageSize(storageSnapshot.appVideosBytes)})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Exports & Stickers Cache: ${formatStorageSize(storageSnapshot.appExtrasBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilledTonalButton(
+                        onClick = { viewModel.refreshStorageSnapshot(notify = true) },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("storage_refresh_button")
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Refresh", maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        onClick = { showCleanNowConfirm = true },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
+                        border = BorderStroke(1.2.dp, colors.error.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("storage_clean_now_button")
+                    ) {
+                        Icon(Icons.Outlined.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Clean Up", maxLines = 1, softWrap = false)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Outlined.AutoDelete, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
+                    Text("Scheduled Auto Clean-Up", style = MaterialTheme.typography.titleSmall)
+                }
+                Text(
+                    text = "Automatically delete local app photos/videos on your chosen date & time.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(vertical = 8.dp)
+                ) {
+                    items(AutoCleanupScope.entries) { scopeOpt ->
+                        ExpressiveMorphChip(
+                            selected = cleanupScopeDraft == scopeOpt,
+                            onClick = { cleanupScopeDraft = scopeOpt },
+                            label = scopeOpt.label,
+                            hapticsEnabled = prefs.hapticsEnabled,
+                            modifier = Modifier.testTag("cleanup_scope_${scopeOpt.name.lowercase()}")
+                        )
+                    }
+                }
+                SwitchRow(
+                    title = "Keep favorites safe",
+                    subtitle = "Skip items marked with a heart during auto clean-up",
+                    checked = cleanupKeepFavsDraft,
+                    onCheckedChange = { cleanupKeepFavsDraft = it }
+                )
+                Surface(
+                    shape = RoundedCornerShape(styleSpec.chipCorner),
+                    color = if (prefs.autoCleanupEnabled) colors.primaryContainer else colors.surfaceContainerHigh,
+                    border = BorderStroke(
+                        1.dp,
+                        if (prefs.autoCleanupEnabled) colors.primary else colors.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (prefs.autoCleanupEnabled) "Next clean-up: $scheduledLabel" else "Auto clean-up is off",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (prefs.autoCleanupEnabled) colors.onPrimaryContainer else colors.onSurface
+                            )
+                            if (prefs.lastAutoCleanupAtMs > 0L) {
+                                val lastStamp = remember(prefs.lastAutoCleanupAtMs) {
+                                    dateTimeFormatter.format(Date(prefs.lastAutoCleanupAtMs))
+                                }
+                                Text(
+                                    text = "Last run: $lastStamp (${prefs.lastAutoCleanupCount} removed)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (prefs.autoCleanupEnabled) colors.onPrimaryContainer else colors.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = { showCleanupDatePicker = true },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("auto_cleanup_pick_datetime_button")
+                    ) {
+                        Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (prefs.autoCleanupEnabled) "Change Date & Time" else "Pick Date & Time",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    if (prefs.autoCleanupEnabled) {
+                        FilledTonalButton(
+                            onClick = { viewModel.cancelAutoCleanup() },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("auto_cleanup_cancel_button")
+                        ) {
+                            Text("Cancel", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+        }
+
+        // REAL-TIME DEVICE HARDWARE INFO (EliteYou Telemetry)
+        item {
+            ExpressiveSectionHeader(
+                title = "REAL-TIME DEVICE HARDWARE INFO",
+                badgeText = if (hardwareSnapshot.supports60Fps) "60fps READY" else "${hardwareSnapshot.displayRefreshHz}Hz"
+            )
+            Spacer(Modifier.height(10.dp))
+            ExpressiveGroupedCard(index = 0, count = 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = ExpressiveSquircleShape(power = 3.0f),
+                            color = colors.primaryContainer,
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Outlined.Memory, contentDescription = null, tint = colors.onPrimaryContainer)
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = hardwareSnapshot.deviceBrandModel,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = hardwareSnapshot.androidVersionLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = { viewModel.refreshHardwareSnapshot(notify = true) },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("hardware_refresh_button")
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Refresh hardware info", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Live", maxLines = 1, softWrap = false)
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Memory (RAM)", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = "${formatStorageSize(hardwareSnapshot.usedRamBytes)} / ${formatStorageSize(hardwareSnapshot.totalRamBytes)}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.primary
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                ExpressiveWavyProgress(
+                    progress = hardwareSnapshot.ramUsedFraction,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(Modifier.height(12.dp))
+                val battFrac = if (hardwareSnapshot.batteryPercent >= 0) {
+                    (hardwareSnapshot.batteryPercent / 100f).coerceIn(0f, 1f)
+                } else 0f
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Battery Telemetry", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = "${if (hardwareSnapshot.batteryPercent >= 0) "${hardwareSnapshot.batteryPercent}%" else "—"} · ${hardwareSnapshot.batteryStatus} · ${String.format(Locale.US, "%.1f", hardwareSnapshot.batteryTempC)}°C",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (hardwareSnapshot.batteryPercent in 0..15) colors.error else colors.tertiary
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                ExpressiveWavyProgress(
+                    progress = battFrac,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "${hardwareSnapshot.batteryVoltageMv} mV · Health: ${hardwareSnapshot.batteryHealth}",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 10.sp,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(styleSpec.chipCorner),
+                    color = colors.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        val cpuFreqText = if (hardwareSnapshot.cpuMaxMhz > 0) {
+                            "${hardwareSnapshot.cpuCurrentMhz}/${hardwareSnapshot.cpuMaxMhz} MHz"
+                        } else "${hardwareSnapshot.cpuCores} cores"
+                        HardwareTelemetryRow(
+                            "SoC & CPU",
+                            "${hardwareSnapshot.socLabel} · ${hardwareSnapshot.cpuCores}C · ${hardwareSnapshot.cpuAbi} · $cpuFreqText"
+                        )
+                        HardwareTelemetryRow(
+                            "Display",
+                            "${hardwareSnapshot.displayResolution} · ${hardwareSnapshot.displayRefreshHz} Hz · ${hardwareSnapshot.displayDpi} DPI"
+                        )
+                        HardwareTelemetryRow(
+                            "Camera Sensor",
+                            "${hardwareSnapshot.cameraSensorMp} · ${hardwareSnapshot.cameraLensSummary}"
+                        )
+                        HardwareTelemetryRow(
+                            "Optics & Exposure",
+                            "${hardwareSnapshot.cameraIsoRange} · ${hardwareSnapshot.cameraShutterRange} · Max ${String.format(Locale.US, "%.1f", hardwareSnapshot.cameraMaxZoom)}× · ${hardwareSnapshot.cameraHardwareLevel}"
+                        )
+                        val stabFlags = buildList {
+                            if (hardwareSnapshot.hasOis) add("OIS")
+                            if (hardwareSnapshot.hasEis) add("EIS")
+                            if (hardwareSnapshot.hasPreviewStab) add("Preview Lock")
+                        }.ifEmpty { listOf("Digital") }.joinToString(" / ")
+                        HardwareTelemetryRow("Stabilization", stabFlags)
+                        HardwareTelemetryRow(
+                            "Video Encoders",
+                            "${hardwareSnapshot.supportedVideoCodecsSummary} · 60fps ${if (hardwareSnapshot.supports60Fps) "Unlocked" else "Sensor"} · ${hardwareSnapshot.maxVideoEncoderSummary}"
+                        )
+                        HardwareTelemetryRow(
+                            "OS & Security",
+                            "${hardwareSnapshot.androidVersionLabel} · Patch ${hardwareSnapshot.securityPatch}"
+                        )
+                    }
+                }
+            }
+        }
+
         // Push Notifications Hub
         item {
             ExpressiveSectionHeader(title = "NOTIFICATIONS")
@@ -1050,12 +1416,19 @@ fun SettingsScreen(
 
         // Developer Credit Card
         item {
+            val creditCorner = styleSpec.cardCorner.coerceAtLeast(28.dp)
             Card(
-                shape = RoundedCornerShape(styleSpec.cardCorner.coerceAtLeast(28.dp)),
+                onClick = {
+                    if (prefs.hapticsEnabled) {
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    runCatching { uriHandler.openUri("https://www.facebook.com/ra.h.ul.417215") }
+                },
+                shape = RoundedCornerShape(creditCorner),
                 colors = CardDefaults.cardColors(containerColor = colors.primaryContainer),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.2.dp, colors.primary.copy(alpha = 0.35f), RoundedCornerShape(styleSpec.cardCorner.coerceAtLeast(28.dp)))
+                    .border(1.2.dp, colors.outline, RoundedCornerShape(creditCorner))
                     .testTag("developer_credit_card")
             ) {
                 Row(
@@ -1072,7 +1445,7 @@ fun SettingsScreen(
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(10.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Made with love by Rahul Shah",
                             style = MaterialTheme.typography.titleMedium,
@@ -1080,12 +1453,19 @@ fun SettingsScreen(
                             color = colors.onPrimaryContainer
                         )
                         Text(
-                            text = "memoriesss V4.1 OPENEYES",
+                            text = "Memoriesss V8.9ULTRAELITE",
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 10.5.sp,
-                            color = colors.onPrimaryContainer.copy(alpha = 0.82f)
+                            color = colors.onPrimaryContainer
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.Outlined.OpenInNew,
+                        contentDescription = "Open Rahul Shah's Facebook profile",
+                        tint = colors.onPrimaryContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -1127,6 +1507,134 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSaveProfileDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showCleanupDatePicker) {
+        val todayUtcMidnight = remember {
+            val nowLocal = Calendar.getInstance()
+            Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                clear()
+                set(
+                    nowLocal.get(Calendar.YEAR),
+                    nowLocal.get(Calendar.MONTH),
+                    nowLocal.get(Calendar.DAY_OF_MONTH)
+                )
+            }.timeInMillis
+        }
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = if (prefs.autoCleanupTriggerAtMs > System.currentTimeMillis()) {
+                prefs.autoCleanupTriggerAtMs
+            } else {
+                todayUtcMidnight
+            },
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= todayUtcMidnight
+            }
+        )
+        DatePickerDialog(
+            onDismissRequest = { showCleanupDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pickedDateUtcMs = datePickerState.selectedDateMillis ?: todayUtcMidnight
+                        showCleanupDatePicker = false
+                        showCleanupTimePicker = true
+                    }
+                ) { Text("Next: Time") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCleanupDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    if (showCleanupTimePicker) {
+        val initialLocal = remember(prefs.autoCleanupTriggerAtMs) {
+            Calendar.getInstance().apply {
+                if (prefs.autoCleanupTriggerAtMs > System.currentTimeMillis()) {
+                    timeInMillis = prefs.autoCleanupTriggerAtMs
+                } else {
+                    add(Calendar.MINUTE, 10)
+                }
+            }
+        }
+        val timePickerState = rememberTimePickerState(
+            initialHour = initialLocal.get(Calendar.HOUR_OF_DAY),
+            initialMinute = initialLocal.get(Calendar.MINUTE)
+        )
+        AlertDialog(
+            onDismissRequest = { showCleanupTimePicker = false },
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Pick Clean-Up Time") },
+            text = {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    TimePicker(state = timePickerState)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                            timeInMillis = pickedDateUtcMs
+                        }
+                        val targetLocal = Calendar.getInstance().apply {
+                            set(Calendar.YEAR, utcCal.get(Calendar.YEAR))
+                            set(Calendar.MONTH, utcCal.get(Calendar.MONTH))
+                            set(Calendar.DAY_OF_MONTH, utcCal.get(Calendar.DAY_OF_MONTH))
+                            set(Calendar.HOUR_OF_DAY, timePickerState.hour)
+                            set(Calendar.MINUTE, timePickerState.minute)
+                            set(Calendar.SECOND, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }
+                        viewModel.scheduleAutoCleanup(
+                            triggerAtMs = targetLocal.timeInMillis,
+                            scope = cleanupScopeDraft,
+                            keepFavorites = cleanupKeepFavsDraft
+                        )
+                        showCleanupTimePicker = false
+                    },
+                    shape = CircleShape
+                ) { Text("Schedule Clean-Up") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCleanupTimePicker = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showCleanNowConfirm) {
+        AlertDialog(
+            onDismissRequest = { showCleanNowConfirm = false },
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Clean Up Local Media?") },
+            text = {
+                Text(
+                    "Deletes local ${cleanupScopeDraft.label.lowercase()} stored in Memoriesss" +
+                        if (cleanupKeepFavsDraft) " while keeping your favorites safe." else " including favorites."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCleanNowConfirm = false
+                        viewModel.runAutoCleanupNow(cleanupScopeDraft, cleanupKeepFavsDraft)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.error,
+                        contentColor = colors.onError
+                    ),
+                    shape = CircleShape
+                ) { Text("Clean Up Now") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCleanNowConfirm = false }) { Text("Cancel") }
             }
         )
     }
@@ -1212,7 +1720,7 @@ private fun ThemeModePreviewCard(
                     .fillMaxWidth()
                     .height(66.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .border(1.dp, colors.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                    .border(1.dp, colors.outlineVariant, RoundedCornerShape(14.dp))
             ) {
                 when (mode) {
                     ThemeMode.LIGHT -> {
@@ -1236,8 +1744,8 @@ private fun ThemeModePreviewCard(
                                 verticalArrangement = Arrangement.spacedBy(3.dp),
                                 modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
                             ) {
-                                Box(Modifier.fillMaxWidth(0.75f).height(6.dp).clip(CircleShape).background(accent.copy(alpha = 0.85f)))
-                                Box(Modifier.fillMaxWidth(0.45f).height(5.dp).clip(CircleShape).background(accentSecondary.copy(alpha = 0.7f)))
+                                Box(Modifier.fillMaxWidth(0.75f).height(6.dp).clip(CircleShape).background(accent))
+                                Box(Modifier.fillMaxWidth(0.45f).height(5.dp).clip(CircleShape).background(accentSecondary))
                             }
                         }
                     }
@@ -1262,8 +1770,8 @@ private fun ThemeModePreviewCard(
                                 verticalArrangement = Arrangement.spacedBy(3.dp),
                                 modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
                             ) {
-                                Box(Modifier.fillMaxWidth(0.75f).height(6.dp).clip(CircleShape).background(accentSecondary.copy(alpha = 0.9f)))
-                                Box(Modifier.fillMaxWidth(0.45f).height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.35f)))
+                                Box(Modifier.fillMaxWidth(0.75f).height(6.dp).clip(CircleShape).background(accentSecondary))
+                                Box(Modifier.fillMaxWidth(0.45f).height(5.dp).clip(CircleShape).background(Color(0xFF495264)))
                             }
                         }
                     }
@@ -1316,7 +1824,7 @@ private fun ThemeModePreviewCard(
                         ThemeMode.SYSTEM -> "Auto OS"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) colors.onPrimaryContainer.copy(alpha = 0.78f) else colors.onSurfaceVariant,
+                    color = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
                     maxLines = 1
                 )
             }
@@ -1602,3 +2110,34 @@ private fun SwitchRow(
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+@Composable
+private fun HardwareTelemetryRow(
+    label: String,
+    value: String
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(end = 10.dp)
+        )
+        Text(
+            text = value,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.onSurface,
+            modifier = Modifier.weight(1f, fill = false),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+

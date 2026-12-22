@@ -233,8 +233,8 @@ fun MemoryDetailOverlay(
                             Surface(
                                 onClick = { playMotion = !playMotion },
                                 shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.65f),
-                                border = BorderStroke(1.dp, if (playMotion) Color(0xFF60D394) else Color.White.copy(alpha = 0.35f)),
+                                color = Color(0xFF18191E),
+                                border = BorderStroke(1.dp, if (playMotion) Color(0xFF60D394) else Color(0xFF5A5F6D)),
                                 modifier = Modifier
                                     .align(Alignment.TopStart)
                                     .padding(12.dp)
@@ -271,7 +271,7 @@ fun MemoryDetailOverlay(
                             Surface(
                                 onClick = { showZoomLightbox = true },
                                 shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.68f),
+                                color = Color(0xFF18191E),
                                 modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Row(
@@ -342,6 +342,35 @@ fun MemoryDetailOverlay(
                         Spacer(Modifier.width(6.dp))
                         Text("Export Without Frame (Full Photo)")
                     }
+                    if (motionFrames.size >= 2) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = { viewModel.exportMotionMemoryToGallery(memory, asVideoClip = false) },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1.2f)
+                                    .height(48.dp)
+                                    .testTag("detail_export_motion_live_button")
+                            ) {
+                                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Save MotionCore (Live)", maxLines = 1, softWrap = false)
+                            }
+                            FilledTonalButton(
+                                onClick = { viewModel.exportMotionMemoryToGallery(memory, asVideoClip = true) },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(0.8f)
+                                    .height(48.dp)
+                                    .testTag("detail_export_motion_clip_button")
+                            ) {
+                                Text("Clip (MP4)", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
                 }
 
                 // Direct Social Share row
@@ -376,7 +405,7 @@ fun MemoryDetailOverlay(
                 if (showExif) {
                     Card(
                         shape = RoundedCornerShape(styleSpec.cardCorner * 0.75f),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -520,7 +549,7 @@ fun MemoryDetailOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.65f)) {
+                    Surface(shape = CircleShape, color = Color(0xFF18191E)) {
                         Text(
                             text = String.format(Locale.US, "%.1f×", scale),
                             color = Color.White,
@@ -532,7 +561,7 @@ fun MemoryDetailOverlay(
                     }
                     IconButton(
                         onClick = { showZoomLightbox = false },
-                        modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.65f))
+                        modifier = Modifier.clip(CircleShape).background(Color(0xFF18191E))
                     ) {
                         Icon(Icons.Outlined.Close, contentDescription = "Close zoom", tint = Color.White)
                     }
@@ -551,7 +580,7 @@ fun MemoryDetailOverlay(
                                 if (z <= 1f) offset = Offset.Zero
                             },
                             shape = CircleShape,
-                            color = if (active) Color(0xFFE6A24C) else Color.Black.copy(alpha = 0.7f),
+                            color = if (active) Color(0xFFE6A24C) else Color(0xFF18191E),
                             modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
                             Text(
@@ -638,7 +667,7 @@ private fun CinemaVideoPlayerCard(
 
         Surface(
             shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.68f),
+            color = Color(0xFF18191E),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(12.dp)
@@ -663,7 +692,7 @@ private fun CinemaVideoPlayerCard(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.55f))
+                .background(Color(0xFF121318))
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -681,7 +710,7 @@ private fun CinemaVideoPlayerCard(
                         }
                     },
                     shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.16f),
+                    color = Color(0xFF2B2D35),
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Box(Modifier.padding(8.dp), contentAlignment = Alignment.Center) {
@@ -701,7 +730,7 @@ private fun CinemaVideoPlayerCard(
                         isPlaying = true
                     },
                     shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.16f),
+                    color = Color(0xFF2B2D35),
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Box(Modifier.padding(8.dp), contentAlignment = Alignment.Center) {

@@ -48,7 +48,8 @@ class GlLutVideoRecorder(
     val audioStereo: Boolean,
     val audioBitrateBps: Int,
     private val onAudioPeak: (Float) -> Unit = {},
-    private val onDurationMs: (Long) -> Unit = {}
+    private val onDurationMs: (Long) -> Unit = {},
+    private val onVideoFps: (Float) -> Unit = {}
 ) {
     private val tag = "GlLutVideoRecorder"
 
@@ -80,6 +81,9 @@ class GlLutVideoRecorder(
     private var audioThread: Thread? = null
     private var videoDrainThread: Thread? = null
     private val videoFrameCount = AtomicLong(0L)
+    private val lastPtsNs = AtomicLong(-1L)
+    private val fpsWindowStartNs = AtomicLong(0L)
+    private val fpsWindowFrames = AtomicInteger(0)
     private var actualAudioActive = false
 
     val isActive: Boolean get() = isRecording.get()
@@ -98,9 +102,23 @@ class GlLutVideoRecorder(
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                 setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                setInteger(MediaFormat.KEY_PRIORITY, 0) // Realtime priority
+                setInteger(MediaFormat.KEY_OPERATING_RATE, fps)
+                codecOption.profile?.let { setInteger(MediaFormat.KEY_PROFILE, it) }
             }
             val vCodec = MediaCodec.createEncoderByType(mime)
-            vCodec.configure(vFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            try {
+                vCodec.configure(vFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            } catch (_: Throwable) {
+                val fallbackFormat = MediaFormat.createVideoFormat(mime, width, height).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                }
+                vCodec.reset()
+                vCodec.configure(fallbackFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
             inputSurface = vCodec.createInputSurface()
             vCodec.start()
             videoEncoder = vCodec
@@ -115,6 +133,9 @@ class GlLutVideoRecorder(
             startNs.set(-1L)
             pausedAccumNs.set(0L)
             pauseEnteredNs.set(-1L)
+            lastPtsNs.set(-1L)
+            fpsWindowStartNs.set(0L)
+            fpsWindowFrames.set(0)
 
             videoDrainThread = Thread({ drainVideoLoop() }, "MemoriesssVideoDrain").apply { start() }
             if (actualAudioActive) {
@@ -222,7 +243,10 @@ class GlLutVideoRecorder(
         if (startNs.get() < 0L) {
             startNs.compareAndSet(-1L, frameTimeNs)
         }
-        val ptsNs = (frameTimeNs - startNs.get() - pausedAccumNs.get()).coerceAtLeast(0L)
+        val rawPtsNs = (frameTimeNs - startNs.get() - pausedAccumNs.get()).coerceAtLeast(0L)
+        val prevPts = lastPtsNs.get()
+        val ptsNs = if (prevPts >= 0L && rawPtsNs <= prevPts) prevPts + 1_000_000L else rawPtsNs
+        lastPtsNs.set(ptsNs)
 
         savedDrawSurface = EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW)
         savedReadSurface = EGL14.eglGetCurrentSurface(EGL14.EGL_READ)
@@ -237,6 +261,21 @@ class GlLutVideoRecorder(
             if (ms - lastReportedMs.get() >= 120L) {
                 lastReportedMs.set(ms)
                 onDurationMs(ms)
+            }
+            val nowNs = System.nanoTime()
+            val winStart = fpsWindowStartNs.get()
+            if (winStart == 0L) {
+                fpsWindowStartNs.set(nowNs)
+                fpsWindowFrames.set(1)
+            } else {
+                val count = fpsWindowFrames.incrementAndGet()
+                val elapsedNs = nowNs - winStart
+                if (elapsedNs >= 350_000_000L) {
+                    val encFps = (count * 1_000_000_000.0 / elapsedNs).toFloat().coerceIn(0f, 240f)
+                    fpsWindowStartNs.set(nowNs)
+                    fpsWindowFrames.set(0)
+                    onVideoFps(encFps)
+                }
             }
             EGL14.eglMakeCurrent(eglDisplay, savedDrawSurface, savedReadSurface, savedContext)
         }
@@ -292,6 +331,7 @@ class GlLutVideoRecorder(
         }
         releaseCodecs()
         onAudioPeak(0f)
+        onVideoFps(0f)
         return finalizedOk
     }
 

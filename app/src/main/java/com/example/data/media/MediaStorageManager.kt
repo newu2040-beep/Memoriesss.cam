@@ -9,6 +9,7 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
@@ -24,6 +25,108 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+
+data class DeviceStorageSnapshot(
+    val deviceTotalBytes: Long = 0L,
+    val deviceAvailableBytes: Long = 0L,
+    val deviceUsedBytes: Long = 0L,
+    val appPhotosBytes: Long = 0L,
+    val appVideosBytes: Long = 0L,
+    val appExtrasBytes: Long = 0L,
+    val photoCount: Int = 0,
+    val videoCount: Int = 0,
+    val measuredAtMs: Long = System.currentTimeMillis()
+) {
+    val appTotalBytes: Long
+        get() = appPhotosBytes + appVideosBytes + appExtrasBytes
+
+    val deviceUsedFraction: Float
+        get() = if (deviceTotalBytes > 0L) (deviceUsedBytes.toFloat() / deviceTotalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+
+    val appShareOfDeviceFraction: Float
+        get() = if (deviceTotalBytes > 0L) (appTotalBytes.toFloat() / deviceTotalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+fun formatStorageSize(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    if (safe < 1024L) return "$safe B"
+    val kb = safe / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
+    val gb = mb / 1024.0
+    return String.format(Locale.US, "%.2f GB", gb)
+}
+
+/**
+ * Pure Kotlin Android Motion Photo (GCamera:MotionPhoto v1) XMP + MP4 trailer builder.
+ */
+object MotionPhotoXmpHelper {
+    private const val XAP_HEADER = "http://ns.adobe.com/xap/1.0/\u0000"
+
+    fun buildMotionPhotoXmp(mp4ByteSize: Long, presentationTimestampUs: Long = 0L): String = """
+        <?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+        <x:xmpmeta xmlns:x="adobe:ns:meta/">
+         <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+          <rdf:Description rdf:about=""
+           xmlns:GCamera="http://ns.google.com/photos/1.0/camera/"
+           xmlns:Container="http://ns.google.com/photos/1.0/container/"
+           xmlns:Item="http://ns.google.com/photos/1.0/container/item/"
+           GCamera:MotionPhoto="1"
+           GCamera:MotionPhotoVersion="1"
+           GCamera:MotionPhotoPresentationTimestampUs="$presentationTimestampUs">
+           <Container:Directory>
+            <rdf:Seq>
+             <rdf:li rdf:parseType="Resource">
+              <Container:Item
+               Item:Mime="image/jpeg"
+               Item:Semantic="Primary"
+               Item:Length="0"
+               Item:Padding="0"/>
+             </rdf:li>
+             <rdf:li rdf:parseType="Resource">
+              <Container:Item
+               Item:Mime="video/mp4"
+               Item:Semantic="MotionPhoto"
+               Item:Length="$mp4ByteSize"
+               Item:Padding="0"/>
+             </rdf:li>
+            </rdf:Seq>
+           </Container:Directory>
+          </rdf:Description>
+         </rdf:RDF>
+        </x:xmpmeta>
+        <?xpacket end="w"?>
+    """.trimIndent()
+
+    fun injectXmpAndAppendMp4(
+        jpegBytes: ByteArray,
+        mp4Bytes: ByteArray,
+        presentationTimestampUs: Long = 0L
+    ): ByteArray {
+        if (jpegBytes.size < 4 || jpegBytes[0] != 0xFF.toByte() || jpegBytes[1] != 0xD8.toByte()) {
+            return jpegBytes + mp4Bytes
+        }
+        val xmpPayload = (XAP_HEADER + buildMotionPhotoXmp(mp4Bytes.size.toLong(), presentationTimestampUs))
+            .toByteArray(Charsets.UTF_8)
+        val segmentLen = xmpPayload.size + 2
+        if (segmentLen > 65_535) return jpegBytes + mp4Bytes
+
+        val out = java.io.ByteArrayOutputStream(jpegBytes.size + segmentLen + 2 + mp4Bytes.size)
+        // SOI
+        out.write(jpegBytes, 0, 2)
+        // APP1 XMP marker
+        out.write(0xFF)
+        out.write(0xE1)
+        out.write((segmentLen ushr 8) and 0xFF)
+        out.write(segmentLen and 0xFF)
+        out.write(xmpPayload)
+        // Rest of JPEG + appended MP4
+        out.write(jpegBytes, 2, jpegBytes.size - 2)
+        out.write(mp4Bytes)
+        return out.toByteArray()
+    }
+}
 
 class MediaStorageManager(private val context: Context) {
 
@@ -614,6 +717,199 @@ class MediaStorageManager(private val context: Context) {
         }
     }
 
+    /**
+     * Exports a MotionCore live photograph to Pictures/Memoriesss as a genuine Android Motion Photo
+     * (graded hero JPEG with embedded Google Camera GCamera:MotionPhoto XMP + appended H.264 MP4 micro-video),
+     * preserving the exact MotionCore animation in native Gallery / Google Photos.
+     */
+    suspend fun exportMotionPhotoToGallery(
+        heroBitmap: Bitmap,
+        motionBitmaps: List<Bitmap>,
+        displayName: String,
+        quality: ExportQuality = ExportQuality.HIGH
+    ): Uri? = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        var insertedUri: Uri? = null
+        val tempMp4 = File(exportsCacheDir, "motion_tmp_${UUID.randomUUID().toString().take(8)}.mp4")
+        try {
+            val jpegBytes = java.io.ByteArrayOutputStream().use { baos ->
+                heroBitmap.compress(Bitmap.CompressFormat.JPEG, quality.jpegQuality.coerceIn(88, 100), baos)
+                baos.toByteArray()
+            }
+            val loopFrames = if (motionBitmaps.size >= 2) {
+                motionBitmaps + motionBitmaps.drop(1).dropLast(1).reversed()
+            } else {
+                motionBitmaps
+            }
+            val mp4Ok = loopFrames.size >= 2 && encodeBitmapsToMp4File(loopFrames, tempMp4, fps = 10, frameHoldMs = 190L)
+            val finalBytes = if (mp4Ok && tempMp4.exists() && tempMp4.length() > 1024L) {
+                MotionPhotoXmpHelper.injectXmpAndAppendMp4(jpegBytes, tempMp4.readBytes())
+            } else {
+                jpegBytes
+            }
+
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val safeBase = displayName.replace(Regex("[^a-zA-Z0-9_]"), "_").take(32)
+            val safeName = "MVIMG_${safeBase}_$stamp.jpg"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Memoriesss")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+            }
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return@withContext null
+            insertedUri = uri
+            val wrote = resolver.openOutputStream(uri)?.use { out ->
+                out.write(finalBytes)
+                out.flush()
+                true
+            } ?: false
+            if (!wrote) {
+                resolver.delete(uri, null, null)
+                return@withContext null
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+            uri
+        } catch (_: Throwable) {
+            insertedUri?.let { runCatching { resolver.delete(it, null, null) } }
+            null
+        } finally {
+            runCatching { if (tempMp4.exists()) tempMp4.delete() }
+        }
+    }
+
+    /**
+     * Exports a MotionCore burst sequence as a smooth standalone MP4 clip in Movies/Memoriesss.
+     */
+    suspend fun exportMotionVideoClipToGallery(
+        motionBitmaps: List<Bitmap>,
+        displayName: String
+    ): Uri? = withContext(Dispatchers.IO) {
+        if (motionBitmaps.size < 2) return@withContext null
+        val tempMp4 = File(exportsCacheDir, "motion_clip_${UUID.randomUUID().toString().take(8)}.mp4")
+        return@withContext try {
+            val sequence = motionBitmaps + motionBitmaps.drop(1).dropLast(1).reversed() + motionBitmaps
+            if (!encodeBitmapsToMp4File(sequence, tempMp4, fps = 10, frameHoldMs = 190L)) {
+                return@withContext null
+            }
+            exportVideoToGallery(tempMp4.absolutePath, "Memoriesss_Motion_${displayName}.mp4")
+        } finally {
+            runCatching { if (tempMp4.exists()) tempMp4.delete() }
+        }
+    }
+
+    private fun encodeBitmapsToMp4File(
+        frames: List<Bitmap>,
+        outputFile: File,
+        fps: Int = 10,
+        frameHoldMs: Long = 190L
+    ): Boolean {
+        if (frames.isEmpty()) return false
+        var codec: android.media.MediaCodec? = null
+        var muxer: android.media.MediaMuxer? = null
+        var inputSurface: android.view.Surface? = null
+        return try {
+            if (outputFile.exists()) outputFile.delete()
+            val ref = frames.first()
+            val maxEdge = 1080f
+            val scale = (maxEdge / maxOf(ref.width, ref.height).coerceAtLeast(1)).coerceAtMost(1f)
+            val encW = (((ref.width * scale).toInt() + 8) / 16 * 16).coerceIn(256, 1088)
+            val encH = (((ref.height * scale).toInt() + 8) / 16 * 16).coerceIn(256, 1088)
+
+            val format = android.media.MediaFormat.createVideoFormat(
+                android.media.MediaFormat.MIMETYPE_VIDEO_AVC, encW, encH
+            ).apply {
+                setInteger(
+                    android.media.MediaFormat.KEY_COLOR_FORMAT,
+                    android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+                )
+                setInteger(android.media.MediaFormat.KEY_BIT_RATE, 6_000_000)
+                setInteger(android.media.MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(android.media.MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            }
+            codec = android.media.MediaCodec.createEncoderByType(android.media.MediaFormat.MIMETYPE_VIDEO_AVC)
+            codec.configure(format, null, null, android.media.MediaCodec.CONFIGURE_FLAG_ENCODE)
+            inputSurface = codec.createInputSurface()
+            codec.start()
+
+            muxer = android.media.MediaMuxer(
+                outputFile.absolutePath,
+                android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            )
+            var trackIndex = -1
+            var muxerStarted = false
+            val bufInfo = android.media.MediaCodec.BufferInfo()
+
+            fun drain(endOfStream: Boolean) {
+                if (endOfStream) runCatching { codec.signalEndOfInputStream() }
+                var loops = 0
+                while (loops < 240) {
+                    loops++
+                    val outIdx = codec.dequeueOutputBuffer(bufInfo, if (endOfStream) 10_000L else 0L)
+                    when {
+                        outIdx == android.media.MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            if (!endOfStream) break
+                        }
+                        outIdx == android.media.MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            if (!muxerStarted) {
+                                trackIndex = muxer.addTrack(codec.outputFormat)
+                                muxer.start()
+                                muxerStarted = true
+                            }
+                        }
+                        outIdx >= 0 -> {
+                            val encoded = codec.getOutputBuffer(outIdx)
+                            if (encoded != null && muxerStarted && (bufInfo.flags and android.media.MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufInfo.size > 0) {
+                                encoded.position(bufInfo.offset)
+                                encoded.limit(bufInfo.offset + bufInfo.size)
+                                muxer.writeSampleData(trackIndex, encoded, bufInfo)
+                            }
+                            codec.releaseOutputBuffer(outIdx, false)
+                            if ((bufInfo.flags and android.media.MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                        }
+                    }
+                }
+            }
+
+            val holdUs = (frameHoldMs * 1000L).coerceAtLeast(80_000L)
+            val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+            var frameStep = 0L
+            for (bmp in frames) {
+                // Draw each frame across 2 encoder ticks so players hold the cadence cleanly
+                repeat(2) {
+                    val canvas = inputSurface.lockCanvas(null)
+                    try {
+                        canvas.drawColor(android.graphics.Color.BLACK)
+                        val dst = android.graphics.Rect(0, 0, encW, encH)
+                        canvas.drawBitmap(bmp, null, dst, paint)
+                    } finally {
+                        inputSurface.unlockCanvasAndPost(canvas)
+                    }
+                    drain(endOfStream = false)
+                    Thread.sleep((frameHoldMs / 4L).coerceIn(15L, 45L))
+                    frameStep += holdUs / 2L
+                }
+            }
+            drain(endOfStream = true)
+            if (muxerStarted) muxer.stop()
+            outputFile.exists() && outputFile.length() > 1024L
+        } catch (_: Throwable) {
+            false
+        } finally {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { inputSurface?.release() }
+            runCatching { muxer?.release() }
+        }
+    }
+
     fun readExifMetadata(path: String): ExifMetadata {
         val file = File(path)
         if (!file.exists()) return ExifMetadata()
@@ -839,5 +1135,61 @@ class MediaStorageManager(private val context: Context) {
                 }
             }
         }
+    }
+
+    fun clearExportCache(): Long {
+        var freed = 0L
+        runCatching {
+            exportsCacheDir.listFiles()?.forEach { f ->
+                if (f.isFile) {
+                    val len = f.length()
+                    if (f.delete()) freed += len
+                }
+            }
+        }
+        return freed
+    }
+
+    fun measureStorageSnapshot(
+        photoRecordCount: Int = 0,
+        videoRecordCount: Int = 0
+    ): DeviceStorageSnapshot {
+        var totalBytes = 0L
+        var availableBytes = 0L
+        runCatching {
+            val stat = StatFs(context.filesDir.absolutePath)
+            totalBytes = stat.totalBytes.coerceAtLeast(1L)
+            availableBytes = stat.availableBytes.coerceIn(0L, totalBytes)
+        }
+        val usedBytes = (totalBytes - availableBytes).coerceAtLeast(0L)
+
+        fun scanDir(dir: File): Pair<Long, Int> {
+            var bytes = 0L
+            var count = 0
+            dir.walkTopDown().forEach { f ->
+                if (f.isFile) {
+                    bytes += f.length().coerceAtLeast(0L)
+                    count++
+                }
+            }
+            return bytes to count
+        }
+
+        val (photoBytes, photoFilesCount) = scanDir(memoriesDir)
+        val (videoBytes, videoFilesCount) = scanDir(videosDir)
+        val (stickerBytes, _) = scanDir(stickersDir)
+        val (cacheBytes, _) = scanDir(exportsCacheDir)
+
+        return DeviceStorageSnapshot(
+            deviceTotalBytes = totalBytes,
+            deviceAvailableBytes = availableBytes,
+            deviceUsedBytes = usedBytes,
+            appPhotosBytes = photoBytes,
+            appVideosBytes = videoBytes,
+            appExtrasBytes = stickerBytes + cacheBytes,
+            photoCount = maxOf(photoRecordCount, if (photoRecordCount > 0) photoRecordCount else photoFilesCount),
+            videoCount = maxOf(videoRecordCount, videoFilesCount),
+            measuredAtMs = System.currentTimeMillis()
+        )
     }
 }

@@ -8,13 +8,19 @@ import androidx.lifecycle.viewModelScope
 import com.example.MemoriesssApp
 import com.example.data.challenge.DailyChallengeCatalog
 import com.example.data.challenge.DailyChallengePrompt
+import com.example.data.hardware.DeviceHardwareMonitor
+import com.example.data.hardware.DeviceHardwareSnapshot
 import com.example.data.db.AlbumEntity
 import com.example.data.db.AlbumWithMemories
 import com.example.data.db.ChallengeLogEntity
 import com.example.data.db.CustomPresetEntity
 import com.example.data.db.MemoryEntity
+import com.example.data.media.AutoCleanupScheduler
 import com.example.data.media.CameraSoundStyle
+import com.example.data.media.DeviceStorageSnapshot
+import com.example.data.media.formatStorageSize
 import com.example.data.model.AspectRatioOption
+import com.example.data.model.AutoCleanupScope
 import com.example.data.model.CameraBodyStyle
 import com.example.data.model.CameraCaptureMode
 import com.example.data.model.CameraMegapixelOption
@@ -30,17 +36,20 @@ import com.example.data.model.OverlaySticker
 import com.example.data.model.PhotoAdjustments
 import com.example.data.model.PrinterEffectStyle
 import com.example.data.model.SavedSettingsProfile
+import com.example.data.model.ShootOrientation
 import com.example.data.model.SocialPlatform
 import com.example.data.model.EffectStackItem
 import com.example.data.model.EffectType
 import com.example.data.model.TextOverlayItem
 import com.example.data.model.TimerOption
+import com.example.data.model.VideoStabilizationMode
 import com.example.data.model.aspectRatioDisplayLabel
 import com.example.data.model.resolveAspectRatio
 import com.example.data.prefs.UserPreferences
 import android.graphics.BitmapFactory
 import android.provider.OpenableColumns
 import com.example.data.model.FilmFilterSpec
+import com.example.processing.CameraModeProcessor
 import com.example.processing.CollageRenderer
 import com.example.processing.CollageTemplate
 import com.example.processing.FilmFilters
@@ -198,9 +207,42 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
     private val _activeLutIntensity = MutableStateFlow(1f)
     val activeLutIntensity: StateFlow<Float> = _activeLutIntensity.asStateFlow()
 
+    private val _storageSnapshot = MutableStateFlow(DeviceStorageSnapshot())
+    val storageSnapshot: StateFlow<DeviceStorageSnapshot> = _storageSnapshot.asStateFlow()
+
+    private val _hardwareSnapshot = MutableStateFlow(DeviceHardwareSnapshot())
+    val hardwareSnapshot: StateFlow<DeviceHardwareSnapshot> = _hardwareSnapshot.asStateFlow()
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             _importedLuts.value = LutLibraryStore.listEntries(application)
+            refreshStorageInternal()
+            refreshHardwareInternal()
+        }
+        viewModelScope.launch {
+            allMemories.collect { list ->
+                val videoCount = list.count {
+                    it.mediaType.equals("video", ignoreCase = true) ||
+                        it.originalPath.endsWith(".mp4", ignoreCase = true)
+                }
+                val photoCount = (list.size - videoCount).coerceAtLeast(0)
+                withContext(Dispatchers.IO) {
+                    _storageSnapshot.value = repository.mediaStorage.measureStorageSnapshot(
+                        photoRecordCount = photoCount,
+                        videoRecordCount = videoCount
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(4_000L)
+                withContext(Dispatchers.IO) {
+                    refreshStorageInternal()
+                    refreshHardwareInternal()
+                }
+                checkAndRunDueAutoCleanup()
+            }
         }
     }
 
@@ -226,7 +268,7 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
     private val _panoramaFrames = MutableStateFlow<List<String>>(emptyList())
     val panoramaFrames: StateFlow<List<String>> = _panoramaFrames.asStateFlow()
 
-    // V4.1 OPENEYES: Live color-grading controls (shared by Photo & Video GPU preview + captures)
+    // V4.5 BEWELL: Live color-grading controls (shared by Photo & Video GPU preview + captures)
     private val _cameraContrast = MutableStateFlow(0f)
     val cameraContrast: StateFlow<Float> = _cameraContrast.asStateFlow()
 
@@ -257,7 +299,7 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
     private val _cameraAdjustmentsLocked = MutableStateFlow(false)
     val cameraAdjustmentsLocked: StateFlow<Boolean> = _cameraAdjustmentsLocked.asStateFlow()
 
-    // V4.1 OPENEYES: Hardware-probed Video mode state
+    // V4.5 BEWELL: Hardware-probed Video mode state
     private val _videoCapabilities = MutableStateFlow<DeviceVideoCapabilities?>(null)
     val videoCapabilities: StateFlow<DeviceVideoCapabilities?> = _videoCapabilities.asStateFlow()
 
@@ -275,6 +317,12 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _videoAudioPeak = MutableStateFlow(0f)
     val videoAudioPeak: StateFlow<Float> = _videoAudioPeak.asStateFlow()
+
+    private val _livePreviewFps = MutableStateFlow(0f)
+    val livePreviewFps: StateFlow<Float> = _livePreviewFps.asStateFlow()
+
+    private val _recordingFps = MutableStateFlow(0f)
+    val recordingFps: StateFlow<Float> = _recordingFps.asStateFlow()
 
     // Instant developing reveal sheet
     private val _developingState = MutableStateFlow<DevelopingCaptureState?>(null)
@@ -313,6 +361,72 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
 
     fun selectTab(tab: AppTab) {
         _selectedTab.value = tab
+    }
+
+    fun reloadImportedLuts() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _importedLuts.value = LutLibraryStore.listEntries(getApplication())
+        }
+    }
+
+    fun refreshStorageSnapshot(notify: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshStorageInternal()
+            refreshHardwareInternal()
+            if (notify) {
+                val snap = _storageSnapshot.value
+                emitMessage(
+                    "Storage updated: ${formatStorageSize(snap.appTotalBytes)} in Memoriesss · ${formatStorageSize(snap.deviceAvailableBytes)} free"
+                )
+            }
+        }
+    }
+
+    fun refreshHardwareSnapshot(notify: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshHardwareInternal()
+            if (notify) {
+                val hw = _hardwareSnapshot.value
+                emitMessage("Hardware refreshed: ${hw.socLabel} · ${hw.cameraSensorMp} · ${hw.batteryPercent}%")
+            }
+        }
+    }
+
+    private fun refreshHardwareInternal() {
+        _hardwareSnapshot.value = DeviceHardwareMonitor.collect(
+            context = getApplication(),
+            videoCapabilities = _videoCapabilities.value
+        )
+    }
+
+    private fun refreshStorageInternal() {
+        val list = allMemories.value
+        val videoCount = list.count {
+            it.mediaType.equals("video", ignoreCase = true) ||
+                it.originalPath.endsWith(".mp4", ignoreCase = true)
+        }
+        val photoCount = (list.size - videoCount).coerceAtLeast(0)
+        _storageSnapshot.value = repository.mediaStorage.measureStorageSnapshot(
+            photoRecordCount = photoCount,
+            videoRecordCount = videoCount
+        )
+    }
+
+    private suspend fun checkAndRunDueAutoCleanup() {
+        val currentPrefs = preferences.value
+        if (!currentPrefs.autoCleanupEnabled || currentPrefs.autoCleanupTriggerAtMs <= 0L) return
+        if (System.currentTimeMillis() < currentPrefs.autoCleanupTriggerAtMs) return
+        val (deletedCount, freedBytes) = withContext(Dispatchers.IO) {
+            val res = repository.executeScheduledCleanup(
+                scope = currentPrefs.autoCleanupScope,
+                keepFavorites = currentPrefs.autoCleanupKeepFavorites
+            )
+            repository.preferences.recordAutoCleanupExecuted(res.first)
+            refreshStorageInternal()
+            res
+        }
+        AutoCleanupScheduler.cancel(getApplication())
+        emitMessage("Auto clean-up removed $deletedCount items (${formatStorageSize(freedBytes)} freed)")
     }
 
     fun setCameraFilter(filterId: String, intensity: Float = _cameraFilterIntensity.value) {
@@ -464,9 +578,13 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
         _cameraExposureBias.value = 0f
     }
 
+    private var lastProbedCameraInfo: CameraInfo? = null
+
     fun probeVideoCapabilities(cameraInfo: CameraInfo?) {
+        lastProbedCameraInfo = cameraInfo
         viewModelScope.launch(Dispatchers.IO) {
-            val caps = VideoCapabilitiesProber.probe(cameraInfo)
+            val prefs = preferences.value
+            val caps = VideoCapabilitiesProber.probe(cameraInfo, unlock60fps = prefs.unlock60fps)
             _videoCapabilities.value = caps
             val cur = _videoConfig.value
             val safeCodec = if (cur.codec in caps.supportedCodecs) cur.codec else caps.supportedCodecs.first()
@@ -475,13 +593,20 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
             val safeFps = if (cur.fps in fpsOptions) cur.fps else fpsOptions.firstOrNull() ?: 30
             val safeAudio = if (cur.audioPreset in caps.supportedAudioPresets) cur.audioPreset else caps.supportedAudioPresets.last()
             val safeBitrate = cur.bitrateMbps.coerceIn(caps.minBitrateMbps, caps.maxBitrateMbps)
+            val safeStab = if (prefs.videoStabilizationMode in caps.supportedStabModes) {
+                prefs.videoStabilizationMode
+            } else VideoStabilizationMode.STANDARD_EIS
             _videoConfig.value = cur.copy(
                 codec = safeCodec,
                 resolution = safeRes,
                 fps = safeFps,
                 audioPreset = safeAudio,
-                bitrateMbps = safeBitrate
+                bitrateMbps = safeBitrate,
+                stabilizationMode = safeStab,
+                shootOrientation = prefs.shootOrientation,
+                unlock60fps = prefs.unlock60fps
             )
+            refreshHardwareInternal()
         }
     }
 
@@ -505,6 +630,7 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
         if (!recording) {
             _videoDurationMs.value = 0L
             _videoAudioPeak.value = 0f
+            _recordingFps.value = 0f
         }
     }
 
@@ -514,6 +640,14 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
 
     fun updateVideoAudioPeak(peak: Float) {
         _videoAudioPeak.value = peak.coerceIn(0f, 1f)
+    }
+
+    fun updateLivePreviewFps(fps: Float) {
+        _livePreviewFps.value = fps.coerceIn(0f, 240f)
+    }
+
+    fun updateRecordingFps(fps: Float) {
+        _recordingFps.value = fps.coerceIn(0f, 240f)
     }
 
     fun onVideoRecordingFinished(
@@ -635,7 +769,7 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
     ) {
         viewModelScope.launch {
             val prefs = preferences.value
-            val isPano = captureMode == CameraCaptureMode.PANORAMA
+            val isPano = captureMode.isPanoramaFamily
             val ratioValue = resolveAspectRatio(aspectRatio, prefs.customAspectW, prefs.customAspectH)
             val ratioDisplay = if (isPano) "PANO" else aspectRatioDisplayLabel(aspectRatio, prefs.customAspectW, prefs.customAspectH)
             if (fromCamera) {
@@ -659,6 +793,23 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
                         repository.mediaStorage.applyTargetMegapixels(file.absolutePath, prefs.effectiveTargetMp)
                     }
                 }
+                if (captureMode.glModeId > 0 && captureMode != CameraCaptureMode.DOUBLE_EXPOSURE) {
+                    withContext(Dispatchers.IO) {
+                        val rawBmp = repository.mediaStorage.loadBitmap(file.absolutePath, maxDimension = if (isPano) 2600 else 2048)
+                        if (rawBmp != null) {
+                            val effected = CameraModeProcessor.applyModeEffect(rawBmp, captureMode)
+                            if (effected !== rawBmp) {
+                                runCatching {
+                                    file.outputStream().use { out ->
+                                        effected.compress(Bitmap.CompressFormat.JPEG, 94, out)
+                                    }
+                                }
+                                effected.recycle()
+                            }
+                            rawBmp.recycle()
+                        }
+                    }
+                }
             }
             val bitmap = repository.mediaStorage.loadBitmap(file.absolutePath, maxDimension = if (isPano) 2600 else 2048)
             if (bitmap == null) {
@@ -678,14 +829,7 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
 
             val liveLut = if (fromCamera) _activeLutEntry.value else null
             val activeFilterSpec = FilmFilters.byId(_cameraFilterId.value)
-            val resolvedFrameId = if (fromCamera &&
-                prefs.cameraBodyStyle == CameraBodyStyle.POLAROID_INSTANT &&
-                prefs.defaultFrameStyle.isBorderless
-            ) {
-                FrameStyle.CLASSIC_POLAROID.id
-            } else {
-                prefs.defaultFrameStyle.id
-            }
+            val resolvedFrameId = prefs.defaultFrameStyle.id
             val initialAdj = PhotoAdjustments(
                 filterId = when {
                     !fromCamera -> "original"
@@ -704,7 +848,7 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
                 tint = if (fromCamera) _cameraTint.value * 0.7f else 0f,
                 vignette = if (fromCamera) _cameraVignette.value else 0f,
                 halation = if (fromCamera) (_cameraGlow.value * 0.45f + activeFilterSpec.halation * _cameraFilterIntensity.value).coerceIn(0f, 1f) else 0f,
-                portraitBlur = if (fromCamera && captureMode == CameraCaptureMode.PORTRAIT) 0.58f else 0f,
+                portraitBlur = 0f,
                 sharpness = baseSharpness,
                 grain = if (fromCamera) maxOf(prefs.cameraGrain, _cameraGrainLive.value) else 0f,
                 grainStyleId = prefs.cameraGrainStyle.id,
@@ -845,19 +989,61 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
                 prefix = if (exportWithoutFrame) "memory_frameless" else "memory",
                 format = targetFormat
             )
+
+            // Process every MotionCore burst frame with identical filter/color adjustments & framing
+            // so MotionCore plays & saves to Gallery as-is!
+            val isMotionCore = current.motionFramePaths.size >= 2
+            val processedMotionPaths = mutableListOf<String>()
+            val processedMotionBitmaps = mutableListOf<Bitmap>()
+            if (isMotionCore) {
+                current.motionFramePaths.forEachIndexed { idx, framePath ->
+                    if (idx == 0 && framePath == current.originalPath) {
+                        val heroCopy = framed.copy(Bitmap.Config.ARGB_8888, false)
+                        processedMotionBitmaps.add(heroCopy)
+                        processedMotionPaths.add(editedFile.absolutePath)
+                    } else {
+                        val rawFrame = repository.mediaStorage.loadBitmap(framePath, maxDimension = 1440)
+                        if (rawFrame != null) {
+                            val procFrame = ImageProcessor.processPhoto(rawFrame, effectiveAdj, maxDimension = 1440)
+                            val framedFrame = ImageProcessor.renderFramedMemory(
+                                getApplication(),
+                                procFrame,
+                                effectiveAdj,
+                                current.dateLabel,
+                                current.locationLabel
+                            )
+                            val savedFrame = repository.mediaStorage.saveBitmapPrivate(
+                                framedFrame,
+                                quality = ExportQuality.HIGH,
+                                prefix = "motion_f${idx + 1}",
+                                format = ExportFormat.JPEG
+                            )
+                            processedMotionPaths.add(savedFrame.absolutePath)
+                            processedMotionBitmaps.add(framedFrame)
+                            if (rawFrame !== procFrame && !rawFrame.isRecycled) rawFrame.recycle()
+                            if (!procFrame.isRecycled) procFrame.recycle()
+                        }
+                    }
+                }
+            }
+
+            val finalAdj = if (processedMotionPaths.size >= 2) {
+                effectiveAdj.copy(motionFramePaths = processedMotionPaths)
+            } else effectiveAdj
+
             val exif = repository.readExif(current.originalPath)
             val memory = MemoryEntity(
                 originalPath = current.originalPath,
                 editedPath = editedFile.absolutePath,
-                filterId = effectiveAdj.filterId,
-                filterIntensity = effectiveAdj.filterIntensity,
-                frameStyleId = effectiveAdj.frameStyleId,
-                caption = effectiveAdj.caption,
+                filterId = finalAdj.filterId,
+                filterIntensity = finalAdj.filterIntensity,
+                frameStyleId = finalAdj.frameStyleId,
+                caption = finalAdj.caption,
                 dateLabel = current.dateLabel,
                 locationLabel = current.locationLabel,
                 aspectRatio = current.aspectRatioDisplay,
                 isFavorite = false,
-                adjustmentsJson = effectiveAdj.toJson(),
+                adjustmentsJson = finalAdj.toJson(),
                 exifSummary = "${exif.focalLength} · ${exif.aperture} · ${exif.iso}",
                 isChallengeEntry = current.isChallengeEntry
             )
@@ -866,33 +1052,52 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
                 repository.logDailyChallenge(todayChallenge.dayKey, todayChallenge.title, id)
             }
             var exportedToGallery = false
+            var exportedAsMotionPhoto = false
             if (alsoExportToGallery || prefs.autoSaveToGallery) {
-                val exported = repository.exportToGallery(
-                    editedFile.absolutePath,
-                    if (exportWithoutFrame) "mem_clean_$id" else "mem_$id",
-                    prefs.exportQuality,
-                    targetFormat,
-                    targetMaxDim
-                )
+                val exported = if (processedMotionBitmaps.size >= 2) {
+                    exportedAsMotionPhoto = true
+                    repository.mediaStorage.exportMotionPhotoToGallery(
+                        heroBitmap = framed,
+                        motionBitmaps = processedMotionBitmaps,
+                        displayName = if (exportWithoutFrame) "motion_clean_$id" else "motion_$id",
+                        quality = prefs.exportQuality
+                    )
+                } else {
+                    repository.exportToGallery(
+                        editedFile.absolutePath,
+                        if (exportWithoutFrame) "mem_clean_$id" else "mem_$id",
+                        prefs.exportQuality,
+                        targetFormat,
+                        targetMaxDim
+                    )
+                }
                 if (exported != null) {
                     exportedToGallery = true
                     if (prefs.notificationsEnabled) {
                         com.example.data.media.NotificationsHelper.notifyMemorySaved(
                             getApplication(),
-                            if (exportWithoutFrame) "Frameless Photo Saved" else "Memory Saved to Gallery",
-                            effectiveAdj.caption.ifBlank { "Saved in Pictures/Memoriesss (${targetFormat.label})." }
+                            when {
+                                exportedAsMotionPhoto -> "MotionCore Live Photo Saved"
+                                exportWithoutFrame -> "Frameless Photo Saved"
+                                else -> "Memory Saved to Gallery"
+                            },
+                            finalAdj.caption.ifBlank {
+                                if (exportedAsMotionPhoto) "Saved live MotionCore photo to Pictures/Memoriesss."
+                                else "Saved in Pictures/Memoriesss (${targetFormat.label})."
+                            }
                         )
                     }
                 }
             }
             if (socialPlatform != null) {
-                val opened = repository.mediaStorage.shareToSocial(editedFile.absolutePath, effectiveAdj.caption, socialPlatform)
+                val opened = repository.mediaStorage.shareToSocial(editedFile.absolutePath, finalAdj.caption, socialPlatform)
                 if (!opened && socialPlatform != SocialPlatform.SYSTEM) {
                     emitMessage("${socialPlatform.label} not found — opened share sheet")
                 }
             } else if (shareAfter) {
-                repository.mediaStorage.sharePhoto(editedFile.absolutePath, effectiveAdj.caption)
+                repository.mediaStorage.sharePhoto(editedFile.absolutePath, finalAdj.caption)
             }
+            processedMotionBitmaps.forEach { bmp -> if (!bmp.isRecycled) bmp.recycle() }
             processed.recycle()
             framed.recycle()
 
@@ -901,8 +1106,12 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
             val sizeLabel = if (kb >= 1024f) String.format(Locale.US, "%.1f MB", kb / 1024f) else "${kb.toInt()} KB"
             emitMessage(
                 if (exportedToGallery) {
-                    val tag = if (exportWithoutFrame) "No Frame · " else ""
-                    "Saved ($tag${targetFormat.label} · ${framedWidthLabel(editedFile.absolutePath)} · $sizeLabel)"
+                    val tag = when {
+                        exportedAsMotionPhoto -> "MotionCore Live · "
+                        exportWithoutFrame -> "No Frame · "
+                        else -> ""
+                    }
+                    "Saved ($tag${if (exportedAsMotionPhoto) "Motion Photo JPEG+MP4" else targetFormat.label} · ${framedWidthLabel(editedFile.absolutePath)} · $sizeLabel)"
                 } else "Memory developed & saved ($sizeLabel)"
             )
             if (openInStudioAfter) {
@@ -2076,6 +2285,55 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun exportMotionMemoryToGallery(memory: MemoryEntity, asVideoClip: Boolean = false) {
+        viewModelScope.launch {
+            val prefs = preferences.value
+            val adj = PhotoAdjustments.fromJson(memory.adjustmentsJson)
+            val rawPaths = adj.motionFramePaths
+            if (rawPaths.size < 2) {
+                exportMemoryToGallery(memory)
+                return@launch
+            }
+            val hero = withContext(Dispatchers.IO) {
+                repository.mediaStorage.loadBitmap(memory.editedPath, maxDimension = 1800)
+                    ?: repository.mediaStorage.loadBitmap(memory.originalPath, maxDimension = 1800)
+            }
+            val frameBitmaps = withContext(Dispatchers.IO) {
+                rawPaths.mapNotNull { path ->
+                    repository.mediaStorage.loadBitmap(path, maxDimension = 1440)
+                }
+            }
+            if (hero == null || frameBitmaps.size < 2) {
+                hero?.recycle()
+                frameBitmaps.forEach { it.recycle() }
+                exportMemoryToGallery(memory)
+                return@launch
+            }
+            val uri = if (asVideoClip) {
+                repository.mediaStorage.exportMotionVideoClipToGallery(
+                    motionBitmaps = frameBitmaps,
+                    displayName = "motion_${memory.id}"
+                )
+            } else {
+                repository.mediaStorage.exportMotionPhotoToGallery(
+                    heroBitmap = hero,
+                    motionBitmaps = frameBitmaps,
+                    displayName = "motion_${memory.id}",
+                    quality = prefs.exportQuality
+                )
+            }
+            hero.recycle()
+            frameBitmaps.forEach { it.recycle() }
+            emitMessage(
+                when {
+                    uri != null && asVideoClip -> "Saved MotionCore video clip to Movies/Memoriesss"
+                    uri != null -> "Saved MotionCore Live Photo as-is to Pictures/Memoriesss"
+                    else -> "MotionCore export failed"
+                }
+            )
+        }
+    }
+
     fun createAlbum(name: String, description: String) {
         if (name.isBlank()) return
         viewModelScope.launch {
@@ -2184,6 +2442,76 @@ class MemoriesssViewModel(application: Application) : AndroidViewModel(applicati
     fun setHapticsEnabled(enabled: Boolean) = viewModelScope.launch { repository.preferences.setHapticsEnabled(enabled) }
     fun setNotificationsEnabled(enabled: Boolean) = viewModelScope.launch { repository.preferences.setNotificationsEnabled(enabled) }
     fun setShowZoomOverlay(enabled: Boolean) = viewModelScope.launch { repository.preferences.setShowZoomOverlay(enabled) }
+    fun setNavBarHidden(hidden: Boolean) = viewModelScope.launch { repository.preferences.setNavBarHidden(hidden) }
+
+    fun setShootOrientation(orientation: ShootOrientation) {
+        viewModelScope.launch {
+            repository.preferences.setShootOrientation(orientation)
+            _videoConfig.value = _videoConfig.value.copy(shootOrientation = orientation)
+        }
+    }
+
+    fun setUnlock60Fps(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferences.setUnlock60Fps(enabled)
+            _videoConfig.value = _videoConfig.value.copy(unlock60fps = enabled)
+            probeVideoCapabilities(lastProbedCameraInfo)
+            emitMessage(if (enabled) "60fps Cinema Recording Unlocked" else "Standard Sensor FPS Limits")
+        }
+    }
+
+    fun setVideoStabilizationMode(mode: VideoStabilizationMode) {
+        viewModelScope.launch {
+            repository.preferences.setVideoStabilizationMode(mode)
+            _videoConfig.value = _videoConfig.value.copy(stabilizationMode = mode)
+        }
+    }
+
+    fun scheduleAutoCleanup(
+        triggerAtMs: Long,
+        scope: AutoCleanupScope,
+        keepFavorites: Boolean
+    ) {
+        viewModelScope.launch {
+            val safeTime = triggerAtMs.coerceAtLeast(System.currentTimeMillis() + 10_000L)
+            repository.preferences.setAutoCleanupSchedule(
+                enabled = true,
+                triggerAtMs = safeTime,
+                scope = scope,
+                keepFavorites = keepFavorites
+            )
+            AutoCleanupScheduler.schedule(getApplication(), safeTime)
+            val stamp = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(safeTime))
+            emitMessage("Auto clean-up scheduled for $stamp")
+        }
+    }
+
+    fun cancelAutoCleanup() {
+        viewModelScope.launch {
+            val cur = preferences.value
+            repository.preferences.setAutoCleanupSchedule(
+                enabled = false,
+                triggerAtMs = 0L,
+                scope = cur.autoCleanupScope,
+                keepFavorites = cur.autoCleanupKeepFavorites
+            )
+            AutoCleanupScheduler.cancel(getApplication())
+            emitMessage("Scheduled clean-up cancelled")
+        }
+    }
+
+    fun runAutoCleanupNow(scope: AutoCleanupScope, keepFavorites: Boolean) {
+        viewModelScope.launch {
+            val (deletedCount, freedBytes) = withContext(Dispatchers.IO) {
+                val res = repository.executeScheduledCleanup(scope, keepFavorites)
+                repository.preferences.recordAutoCleanupExecuted(res.first)
+                refreshStorageInternal()
+                res
+            }
+            AutoCleanupScheduler.cancel(getApplication())
+            emitMessage("Cleaned $deletedCount local item${if (deletedCount == 1) "" else "s"} (${formatStorageSize(freedBytes)} freed)")
+        }
+    }
 
     fun saveCurrentSettingsProfile(
         name: String,

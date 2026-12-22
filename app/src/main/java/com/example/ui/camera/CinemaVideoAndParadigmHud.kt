@@ -47,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -69,6 +70,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AspectRatioOption
+import com.example.data.model.ShootOrientation
+import com.example.data.model.VideoStabilizationMode
 import com.example.ui.components.ExpressiveMorphChip
 import com.example.ui.components.ExpressiveScallopShape
 import com.example.ui.components.neumorphicSurface
@@ -93,8 +96,12 @@ fun VideoSpecsDrawer(
     config: VideoRecordingConfig,
     hasAudioPermission: Boolean,
     hapticsEnabled: Boolean,
+    isPortraitOrientation: Boolean = true,
     onUpdateConfig: ((VideoRecordingConfig) -> VideoRecordingConfig) -> Unit,
     onRequestAudioPermission: () -> Unit,
+    onToggleUnlock60Fps: (Boolean) -> Unit = {},
+    onSelectStabilizationMode: (VideoStabilizationMode) -> Unit = {},
+    onSelectShootOrientation: (ShootOrientation) -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -103,7 +110,7 @@ fun VideoSpecsDrawer(
     val styleSpec = MemoriesssThemeSpec
 
     Surface(
-        shape = RoundedCornerShape(styleSpec.cardCorner.coerceIn(4.dp, 22.dp)),
+        shape = RoundedCornerShape(styleSpec.cardCorner.coerceIn(18.dp, 28.dp)),
         color = colors.surfaceContainerHigh,
         border = BorderStroke(1.dp, colors.outlineVariant),
         modifier = modifier
@@ -134,7 +141,7 @@ fun VideoSpecsDrawer(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = "CINEMA · ${config.resolution.label} · ${config.fps}fps · ${config.bitrateMbps.roundToInt()}Mbps",
+                        text = "CINEMA · ${config.resolution.label} · ${config.fps}fps · ${config.stabilizationMode.shortLabel} · ${config.codec.shortLabel}",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
@@ -200,8 +207,33 @@ fun VideoSpecsDrawer(
                         }
                     }
 
-                    // Frame Rate (ONLY hardware-supported FPS for selected resolution)
-                    SpecLabel("Frame Rate (Sensor AE Supported)")
+                    // Unlock 60fps Switch
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            SpecLabel("Unlock 60fps Video")
+                            Text(
+                                text = if (capabilities.supportsUnlocked60Fps) "High-speed 60fps unlocked via encoder/sensor" else "Unlocks 60fps selector if hardware permits",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                        Switch(
+                            checked = config.unlock60fps,
+                            onCheckedChange = { enabled ->
+                                if (hapticsEnabled) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                onToggleUnlock60Fps(enabled)
+                            },
+                            modifier = Modifier.testTag("video_unlock_60fps_switch")
+                        )
+                    }
+
+                    // Frame Rate (Hardware + Unlocked 60fps when enabled)
+                    SpecLabel("Frame Rate (${if (config.unlock60fps) "60fps Unlocked" else "Sensor AE"})")
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(capabilities.supportedFpsFor(config.resolution)) { fps ->
                             ExpressiveMorphChip(
@@ -216,14 +248,49 @@ fun VideoSpecsDrawer(
                                         )
                                     }
                                 },
-                                label = "${fps} fps",
+                                label = if (fps == 60 && config.unlock60fps) "60 fps ★" else "$fps fps",
+                                selectedContainerColor = if (fps >= 60) colors.tertiaryContainer else colors.primaryContainer,
+                                selectedContentColor = if (fps >= 60) colors.onTertiaryContainer else colors.onPrimaryContainer,
                                 hapticsEnabled = hapticsEnabled
                             )
                         }
                     }
 
-                    // Codec (H.264 / HEVC hardware only)
-                    if (capabilities.supportedCodecs.size > 1) {
+                    // Video Stabilization Modes
+                    SpecLabel("Video Stabilization Mode")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(VideoStabilizationMode.entries) { stab ->
+                            ExpressiveMorphChip(
+                                selected = config.stabilizationMode == stab,
+                                onClick = {
+                                    if (hapticsEnabled) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    onSelectStabilizationMode(stab)
+                                },
+                                label = stab.label,
+                                hapticsEnabled = hapticsEnabled,
+                                modifier = Modifier.testTag("video_stab_${stab.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    // Video Orientation (Vertical / Horizontal / Auto)
+                    SpecLabel("Shooting Orientation")
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(ShootOrientation.entries) { orient ->
+                            ExpressiveMorphChip(
+                                selected = config.shootOrientation == orient,
+                                onClick = {
+                                    if (hapticsEnabled) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    onSelectShootOrientation(orient)
+                                },
+                                label = orient.label,
+                                hapticsEnabled = hapticsEnabled
+                            )
+                        }
+                    }
+
+                    // Video Codec (H.264 / AVC-M / HEVC / AV1 / MP4V)
+                    if (capabilities.supportedCodecs.isNotEmpty()) {
                         SpecLabel("Video Codec")
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(capabilities.supportedCodecs) { codec ->
@@ -231,7 +298,8 @@ fun VideoSpecsDrawer(
                                     selected = config.codec == codec,
                                     onClick = { onUpdateConfig { it.copy(codec = codec) } },
                                     label = codec.label,
-                                    hapticsEnabled = hapticsEnabled
+                                    hapticsEnabled = hapticsEnabled,
+                                    modifier = Modifier.testTag("video_codec_${codec.name.lowercase()}")
                                 )
                             }
                         }
@@ -333,9 +401,9 @@ fun VideoSpecsDrawer(
                     }
 
                     // Exact output pixel size readout
-                    val (outW, outH) = config.resolvedVideoSize(capabilities)
+                    val (outW, outH) = config.resolvedVideoSize(capabilities, isPortraitOrientation)
                     Text(
-                        text = "Output: ${outW}×${outH} px · ${config.codec.label} · ${config.fps}fps · ${config.bitrateMbps.roundToInt()}Mbps",
+                        text = "Output: ${outW}×${outH} px · ${config.codec.label} · ${config.fps}fps · ${config.stabilizationMode.shortLabel} · ${config.bitrateMbps.roundToInt()}Mbps",
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 9.5.sp,
                         color = colors.onSurfaceVariant,
@@ -370,6 +438,8 @@ fun LiveVideoRecordingOverlay(
     durationMs: Long,
     audioPeak: Float,
     audioEnabled: Boolean,
+    actualFps: Float = 0f,
+    targetFps: Int = 30,
     onTogglePause: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -401,8 +471,8 @@ fun LiveVideoRecordingOverlay(
     ) {
         Surface(
             shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.68f),
-            border = BorderStroke(1.dp, if (isPaused) colors.tertiary else Color(0xFFFF3B30).copy(alpha = 0.85f))
+            color = colors.inverseSurface,
+            border = BorderStroke(1.dp, if (isPaused) colors.tertiary else Color(0xFFFF3B30))
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -421,8 +491,22 @@ fun LiveVideoRecordingOverlay(
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
-                    color = Color.White
+                    color = colors.inverseOnSurface
                 )
+                if (actualFps > 0.5f && !isPaused) {
+                    val fpsColor = when {
+                        actualFps >= targetFps * 0.85f -> Color(0xFF34C759)
+                        actualFps >= targetFps * 0.55f -> Color(0xFFFFCC00)
+                        else -> Color(0xFFFF3B30)
+                    }
+                    Text(
+                        text = String.format(Locale.US, "%.0f/%dfps", actualFps, targetFps),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        color = fpsColor
+                    )
+                }
                 if (audioEnabled) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -432,7 +516,7 @@ fun LiveVideoRecordingOverlay(
                             val threshold = (i + 1) / 8f
                             val lit = audioPeak >= threshold * 0.78f && !isPaused
                             val barColor = when {
-                                !lit -> Color.White.copy(alpha = 0.22f)
+                                !lit -> colors.outline
                                 i >= 6 -> Color(0xFFFF3B30)
                                 i >= 4 -> Color(0xFFFFCC00)
                                 else -> Color(0xFF34C759)
@@ -453,7 +537,8 @@ fun LiveVideoRecordingOverlay(
         Surface(
             onClick = onTogglePause,
             shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.68f),
+            color = colors.surfaceContainerHigh,
+            border = BorderStroke(1.dp, colors.outlineVariant),
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .testTag("video_pause_button")
@@ -466,14 +551,14 @@ fun LiveVideoRecordingOverlay(
                 Icon(
                     if (isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
                     contentDescription = if (isPaused) "Resume recording" else "Pause recording",
-                    tint = Color.White,
+                    tint = colors.onSurface,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = if (isPaused) "Resume" else "Pause",
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = colors.onSurface
                 )
             }
         }
@@ -494,6 +579,8 @@ fun ParadigmViewfinderOverlay(
     exposureBias: Float,
     memoryCount: Int,
     videoConfig: VideoRecordingConfig,
+    batteryPercent: Int = 100,
+    batteryIsCharging: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (paradigm == CameraUiParadigm.EXPRESSIVE || paradigm == CameraUiParadigm.NEUMORPHIC_SOFT) return
@@ -501,81 +588,100 @@ fun ParadigmViewfinderOverlay(
     val colors = MaterialTheme.colorScheme
     when (paradigm) {
         CameraUiParadigm.PRO_SYSTEM -> {
-            // Anodized Fuji/Kodak/Canon/Sony top & bottom optical telemetry strips
-            Box(modifier = modifier.fillMaxSize()) {
-                Row(
+            // Anodized optical telemetry strip positioned cleanly below the top utility row
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF14161A),
+                    border = BorderStroke(1.dp, Color(0xFF2E333D)),
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .align(Alignment.BottomStart)
+                        .padding(bottom = 26.dp)
                 ) {
-                    Text(
-                        text = if (isVideoMode) "${videoConfig.resolution.label} ${videoConfig.fps}P · ${videoConfig.bitrateMbps.roundToInt()}M"
-                        else "ISO ${if (proIso == 0) "AUTO" else proIso}",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFF2B705) // Kodak gold
-                    )
-                    Text(
-                        text = "${proKelvin}K  EV ${String.format(Locale.US, "%+.1f", exposureBias * 2f)}",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                    Text(
-                        text = if (isVideoMode) videoConfig.codec.label else "RAW+LUT",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF14A673) // Fuji emerald
-                    )
-                }
-                // Bottom EV exposure scale ticks
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 8.dp)
-                        .background(Color.Black.copy(alpha = 0.42f), RoundedCornerShape(3.dp))
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("-2", fontFamily = JetBrainsMonoFontFamily, fontSize = 8.sp, color = Color.White.copy(0.75f))
-                    for (i in -4..4) {
-                        val active = (exposureBias * 4f).roundToInt() == i
-                        Box(
-                            modifier = Modifier
-                                .width(if (active) 2.5.dp else 1.dp)
-                                .height(if (i == 0 || active) 9.dp else 5.dp)
-                                .background(
-                                    when {
-                                        active -> Color(0xFFFF6B00) // Sony orange needle
-                                        i == 0 -> Color.White
-                                        else -> Color.White.copy(0.45f)
-                                    }
-                                )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isVideoMode) "${videoConfig.resolution.label} ${videoConfig.fps}P"
+                            else "ISO ${if (proIso == 0) "AUTO" else proIso}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFF2B705)
+                        )
+                        Text(
+                            text = "${proKelvin}K · EV ${String.format(Locale.US, "%+.1f", exposureBias * 2f)}",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = if (isVideoMode) videoConfig.codec.label else "RAW+LUT",
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF14A673)
                         )
                     }
-                    Text("+2", fontFamily = JetBrainsMonoFontFamily, fontSize = 8.sp, color = Color.White.copy(0.75f))
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF14161A),
+                    border = BorderStroke(1.dp, Color(0xFF2E333D)),
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("-2", fontFamily = JetBrainsMonoFontFamily, fontSize = 8.sp, color = Color(0xFFD0D5DF))
+                        for (i in -4..4) {
+                            val active = (exposureBias * 4f).roundToInt() == i
+                            Box(
+                                modifier = Modifier
+                                    .width(if (active) 2.5.dp else 1.dp)
+                                    .height(if (i == 0 || active) 9.dp else 5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            active -> Color(0xFFFF6B00)
+                                            i == 0 -> Color.White
+                                            else -> Color(0xFF6B7280)
+                                        }
+                                    )
+                            )
+                        }
+                        Text("+2", fontFamily = JetBrainsMonoFontFamily, fontSize = 8.sp, color = Color(0xFFD0D5DF))
+                    }
                 }
             }
         }
 
         CameraUiParadigm.CLASSIC_VINTAGE -> {
-            // Rangefinder frame counter + corner optical reticles
-            Box(modifier = modifier.fillMaxSize()) {
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = Color(0xFF1D1712).copy(alpha = 0.82f),
-                    border = BorderStroke(1.dp, colors.tertiary),
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .padding(10.dp)
+            ) {
+                Box(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp)
+                        .align(Alignment.Center)
+                        .fillMaxSize(0.84f)
+                        .border(1.dp, Color(0xFFD6CEC2), RoundedCornerShape(16.dp))
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF1D1712),
+                    border = BorderStroke(1.dp, colors.tertiary),
+                    modifier = Modifier.align(Alignment.BottomEnd)
                 ) {
                     Text(
                         text = String.format(Locale.US, "EXP %03d", (memoryCount % 999) + 1),
@@ -583,21 +689,13 @@ fun ParadigmViewfinderOverlay(
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = colors.tertiary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
-                // Classic bright-line corner brackets
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .fillMaxSize(0.84f)
-                        .border(1.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(2.dp))
-                )
             }
         }
 
         CameraUiParadigm.RETRO_PIXEL -> {
-            // Authentic 90s VHS / CRT camcorder OSD overlay
             var frameTick by remember { mutableLongStateOf(0L) }
             LaunchedEffect(isRecording) {
                 while (true) {
@@ -608,51 +706,72 @@ fun ParadigmViewfinderOverlay(
             val sec = (frameTick / 10L) % 60L
             val min = (frameTick / 600L) % 60L
             val ff = (frameTick % 10L) * 3L
-            Box(modifier = modifier.fillMaxSize().padding(10.dp)) {
-                Text(
-                    text = if (isRecording) "● REC" else "▷ STBY",
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isRecording) Color(0xFFFF5A1F) else Color(0xFFF5B700),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-                Text(
-                    text = "SP  BAT ▮▮▮",
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFFF5B700),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-                Text(
-                    text = String.format(Locale.US, "TC 00:%02d:%02d:%02d", min, sec, ff),
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-                Text(
-                    text = "MEMORIE98",
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF2ED3C2),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+            val batLabel = if (batteryIsCharging) "SP · BAT ${batteryPercent}%+" else "SP · BAT ${batteryPercent}%"
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .padding(start = 10.dp, end = 10.dp, top = 46.dp, bottom = 10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF14161A),
+                    border = BorderStroke(1.dp, Color(0xFF3E3A2F)),
+                    modifier = Modifier.align(Alignment.TopStart)
+                ) {
+                    Text(
+                        text = if (isRecording) "● REC" else "▷ STBY",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isRecording) Color(0xFFFF5A1F) else Color(0xFFF5B700),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF14161A),
+                    border = BorderStroke(1.dp, Color(0xFF3E3A2F)),
+                    modifier = Modifier.align(Alignment.TopEnd)
+                ) {
+                    Text(
+                        text = batLabel,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFF5B700),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF14161A),
+                    border = BorderStroke(1.dp, Color(0xFF3E3A2F)),
+                    modifier = Modifier.align(Alignment.BottomStart)
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "TC 00:%02d:%02d:%02d", min, sec, ff),
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF14161A),
+                    border = BorderStroke(1.dp, Color(0xFF3E3A2F)),
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                ) {
+                    Text(
+                        text = "MEMORIE98",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF2ED3C2),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
 
@@ -676,6 +795,7 @@ fun ParadigmShutterButton(
     onTap: () -> Unit,
     onStartBurst: () -> Unit,
     onEndBurst: () -> Unit,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
@@ -683,6 +803,7 @@ fun ParadigmShutterButton(
     val paradigm = styleSpec.uiParadigm
     val isDark = styleSpec.themeId.isDarkSwatch || colors.background.red < 0.25f
     val recRed = Color(0xFFE52521)
+    val sz = if (compact) 0.82f else 1f
     val coreColor by animateColorAsState(
         targetValue = when {
             isRecordingVideo -> recRed
@@ -696,7 +817,7 @@ fun ParadigmShutterButton(
     val pressed by interaction.collectIsPressedAsState()
 
     val gestureMod = modifier
-        .size(84.dp)
+        .size(84.dp * sz)
         .scale(if (isBursting) 0.90f else shutterScale)
         .pointerInput(isVideoMode, isCountingDown, canBurst) {
             detectTapGestures(
@@ -725,27 +846,28 @@ fun ParadigmShutterButton(
 
     when (paradigm) {
         CameraUiParadigm.PRO_SYSTEM -> {
-            // Anodized square-ringed pro cinema shutter
+            // Anodized rounded-square pro cinema shutter
+            val proShape = RoundedCornerShape(22.dp * sz)
             Box(gestureMod, contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(74.dp)
-                        .clip(RoundedCornerShape(if (isVideoMode) 18.dp else 10.dp))
-                        .border(2.5.dp, Color(0xFFF2B705), RoundedCornerShape(if (isVideoMode) 18.dp else 10.dp))
+                        .size(76.dp * sz)
+                        .clip(proShape)
+                        .border(2.5.dp, Color(0xFFF2B705), proShape)
                         .background(colors.surfaceContainerLowest),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(if (isRecordingVideo) 30.dp else 52.dp)
-                            .clip(RoundedCornerShape(if (isRecordingVideo) 6.dp else 50.dp))
+                            .size((if (isRecordingVideo) 30.dp else 52.dp) * sz)
+                            .clip(RoundedCornerShape(if (isRecordingVideo) 10.dp else 50.dp))
                             .background(coreColor),
                         contentAlignment = Alignment.Center
                     ) {
                         if (isRecordingVideo) {
-                            Icon(Icons.Outlined.Stop, contentDescription = "Stop recording", tint = Color.White, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Outlined.Stop, contentDescription = "Stop recording", tint = Color.White, modifier = Modifier.size(20.dp * sz))
                         } else if (isCountingDown) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Cancel timer", tint = colors.onTertiary, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Outlined.Close, contentDescription = "Cancel timer", tint = colors.onTertiary, modifier = Modifier.size(20.dp * sz))
                         }
                     }
                 }
@@ -757,15 +879,15 @@ fun ParadigmShutterButton(
             Box(gestureMod, contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(78.dp)
+                        .size(78.dp * sz)
                         .clip(CircleShape)
-                        .background(Color(0xFFC99A3A).copy(alpha = 0.25f))
+                        .background(Color(0xFF3E3119))
                         .border(2.5.dp, Color(0xFFC99A3A), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(62.dp)
+                            .size(62.dp * sz)
                             .clip(CircleShape)
                             .border(1.5.dp, Color(0xFF1D1712), CircleShape)
                             .background(Color(0xFFE6DCC8)),
@@ -773,13 +895,13 @@ fun ParadigmShutterButton(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(if (isRecordingVideo) 26.dp else 44.dp)
+                                .size((if (isRecordingVideo) 26.dp else 44.dp) * sz)
                                 .clip(if (isRecordingVideo) RoundedCornerShape(6.dp) else CircleShape)
                                 .background(coreColor),
                             contentAlignment = Alignment.Center
                         ) {
                             if (isRecordingVideo) {
-                                Icon(Icons.Outlined.Stop, contentDescription = "Stop recording", tint = Color.White, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Stop, contentDescription = "Stop recording", tint = Color.White, modifier = Modifier.size(18.dp * sz))
                             }
                         }
                     }
@@ -793,20 +915,20 @@ fun ParadigmShutterButton(
             Box(gestureMod, contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(78.dp)
-                        .neumorphicSurface(pressed = pressed || isBursting, corner = 39.dp, baseColor = base, isDark = isDark),
+                        .size(78.dp * sz)
+                        .neumorphicSurface(pressed = pressed || isBursting, corner = 39.dp * sz, baseColor = base, isDark = isDark),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(if (isRecordingVideo) 32.dp else 50.dp)
-                            .neumorphicSurface(pressed = true, corner = if (isRecordingVideo) 10.dp else 25.dp, baseColor = coreColor, isDark = isDark),
+                            .size((if (isRecordingVideo) 32.dp else 50.dp) * sz)
+                            .neumorphicSurface(pressed = true, corner = (if (isRecordingVideo) 10.dp else 25.dp) * sz, baseColor = coreColor, isDark = isDark),
                         contentAlignment = Alignment.Center
                     ) {
                         if (isRecordingVideo) {
-                            Icon(Icons.Outlined.Stop, contentDescription = "Stop recording", tint = Color.White, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Outlined.Stop, contentDescription = "Stop recording", tint = Color.White, modifier = Modifier.size(20.dp * sz))
                         } else if (isCountingDown) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Cancel timer", tint = colors.onTertiary, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Outlined.Close, contentDescription = "Cancel timer", tint = colors.onTertiary, modifier = Modifier.size(20.dp * sz))
                         }
                     }
                 }
@@ -814,32 +936,33 @@ fun ParadigmShutterButton(
         }
 
         CameraUiParadigm.RETRO_PIXEL -> {
-            // Chunky 90s VHS deck button with zero-blur hard drop shadow
+            // Rounded 90s VHS deck button with zero-blur hard drop shadow
             val shadow = if (isDark) Color.Black else colors.onBackground
             val push = if (pressed || isBursting) 3.dp else 0.dp
+            val retroOuter = 20.dp * sz
             Box(gestureMod, contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
+                        .size(74.dp * sz)
                         .offset(x = push, y = push)
-                        .retroOffsetShadow(pressed = pressed || isBursting, corner = 6.dp, shadowColor = shadow, offsetDp = 4.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .retroOffsetShadow(pressed = pressed || isBursting, corner = retroOuter, shadowColor = shadow, offsetDp = 4.dp)
+                        .clip(RoundedCornerShape(retroOuter))
                         .background(colors.tertiary)
-                        .border(2.5.dp, shadow, RoundedCornerShape(6.dp)),
+                        .border(2.5.dp, shadow, RoundedCornerShape(retroOuter)),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(if (isRecordingVideo) 28.dp else 46.dp)
-                            .clip(RoundedCornerShape(if (isRecordingVideo) 4.dp else 23.dp))
+                            .size((if (isRecordingVideo) 28.dp else 46.dp) * sz)
+                            .clip(RoundedCornerShape((if (isRecordingVideo) 10.dp else 23.dp) * sz))
                             .background(coreColor)
-                            .border(2.dp, shadow, RoundedCornerShape(if (isRecordingVideo) 4.dp else 23.dp)),
+                            .border(2.dp, shadow, RoundedCornerShape((if (isRecordingVideo) 10.dp else 23.dp) * sz)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (isRecordingVideo) {
-                            Icon(Icons.Outlined.Stop, contentDescription = "Stop recording", tint = Color.White, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Outlined.Stop, contentDescription = "Stop recording", tint = Color.White, modifier = Modifier.size(18.dp * sz))
                         } else if (isVideoMode) {
-                            Text("REC", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color.White)
+                            Text("REC", fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Bold, fontSize = if (compact) 9.5.sp else 11.sp, color = Color.White)
                         }
                     }
                 }
@@ -852,12 +975,12 @@ fun ParadigmShutterButton(
             Box(gestureMod, contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(82.dp)
+                        .size(82.dp * sz)
                         .graphicsLayer { rotationZ = haloRotation }
                         .clip(scallopShape)
                         .background(
                             when {
-                                isRecordingVideo -> recRed.copy(alpha = 0.28f)
+                                isRecordingVideo -> colors.errorContainer
                                 isCountingDown -> colors.tertiary
                                 else -> colors.primaryContainer
                             }
@@ -865,7 +988,7 @@ fun ParadigmShutterButton(
                 )
                 Box(
                     modifier = Modifier
-                        .size(66.dp)
+                        .size(66.dp * sz)
                         .clip(CircleShape)
                         .border(2.5.dp, if (isVideoMode) recRed else colors.primary, CircleShape)
                         .background(colors.surfaceContainer),
@@ -873,15 +996,15 @@ fun ParadigmShutterButton(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(if (isRecordingVideo) 28.dp else 52.dp)
+                            .size((if (isRecordingVideo) 28.dp else 52.dp) * sz)
                             .clip(if (isRecordingVideo || isCountingDown) RoundedCornerShape(10.dp) else CircleShape)
                             .background(coreColor),
                         contentAlignment = Alignment.Center
                     ) {
                         if (isRecordingVideo) {
-                            Icon(Icons.Outlined.Stop, contentDescription = "Stop recording", tint = Color.White, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Outlined.Stop, contentDescription = "Stop recording", tint = Color.White, modifier = Modifier.size(20.dp * sz))
                         } else if (isCountingDown) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Cancel timer", tint = colors.onTertiary, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Outlined.Close, contentDescription = "Cancel timer", tint = colors.onTertiary, modifier = Modifier.size(22.dp * sz))
                         }
                     }
                 }

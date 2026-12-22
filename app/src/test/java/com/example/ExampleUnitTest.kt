@@ -154,8 +154,8 @@ class ExampleUnitTest {
 
         val proFilters = FilmFilters.byCategory(FilterCategory.PRO_CAMERA)
         assertEquals(19, proFilters.size)
-        assertEquals(14, FilmFilters.byCategory(FilterCategory.FUJI_Y2K).size)
-        assertEquals(123, FilmFilters.all.size)
+        assertEquals(16, FilmFilters.byCategory(FilterCategory.FUJI_Y2K).size)
+        assertEquals(200, FilmFilters.all.size)
         assertTrue(UserPreferences().showZoomOverlay)
 
         assertTrue(FilmFilters.byCategory(FilterCategory.BW).any { it.id == "noir" })
@@ -166,16 +166,16 @@ class ExampleUnitTest {
         assertEquals(6, VignetteStyle.entries.size)
         assertEquals(6, DustStyle.entries.size)
         assertEquals(8, PrinterEffectStyle.entries.size)
-        assertEquals(9, CameraCaptureMode.entries.size)
+        assertEquals(36, CameraCaptureMode.entries.size)
         assertEquals(4, CameraBodyStyle.entries.size)
         assertEquals(CameraBodyStyle.DEFAULT_CAMERA, CameraBodyStyle.entries.last())
         assertTrue(CameraSoundStyle.entries.size >= 23)
         assertTrue(PrintSoundStyle.entries.size >= 14)
-        assertEquals(21, MemoriesssThemeId.entries.size)
+        assertEquals(26, MemoriesssThemeId.entries.size)
         assertTrue(MemoriesssThemeId.NEON_NOIR.isDarkSwatch)
         assertTrue(MemoriesssThemeId.PRO_MASTER.isDarkSwatch)
         assertFalse(MemoriesssThemeId.OCEAN_GLOW.isDarkSwatch)
-        assertEquals(12, CaptionFontOption.entries.size)
+        assertEquals(20, CaptionFontOption.entries.size)
     }
 
     @Test
@@ -601,11 +601,22 @@ class ExampleUnitTest {
         )
         assertEquals(android.util.Range(30, 30), com.example.video.VideoCapabilitiesProber.pickBestFpsRange(ranges, 30))
         assertEquals(android.util.Range(60, 60), com.example.video.VideoCapabilitiesProber.pickBestFpsRange(ranges, 60))
+
+        // Must never pick [10, 60] (causes ~11fps AE drops indoors) when tighter 60fps range exists
+        val wideVsTight = listOf(
+            android.util.Range(10, 60),
+            android.util.Range(30, 60),
+            android.util.Range(15, 30)
+        )
+        assertEquals(
+            android.util.Range(30, 60),
+            com.example.video.VideoCapabilitiesProber.pickBestFpsRange(wideVsTight, 60)
+        )
     }
 
     @Test
-    fun analogCameraBodies_11FilmStocks_and_portraitBlur_processDistinctImages() {
-        assertEquals(CameraBodyStyle.KODAK_VINTAGE, UserPreferences().cameraBodyStyle)
+    fun expressiveV45Bewell_zoomSliderPref_11FilmStocks_and_portraitBlur_processDistinctImages() {
+        assertTrue(UserPreferences().showZoomOverlay)
         assertEquals(CameraBodyStyle.POLAROID_INSTANT, CameraBodyStyle.fromId("polaroid_instant"))
         assertEquals(CameraBodyStyle.FUJIFILM_CLASSIC, CameraBodyStyle.fromId("fujifilm_classic"))
         assertEquals(CameraBodyStyle.DEFAULT_CAMERA, CameraBodyStyle.fromId("default_camera"))
@@ -644,4 +655,204 @@ class ExampleUnitTest {
         src.recycle()
         processed.recycle()
     }
+
+    @Test
+    fun v56Upgrade_portraitRemoved_previewAspectUnstretched_roundedThemes_and_storageCleanup() {
+        // 1. Portrait mode is completely removed
+        assertFalse(CameraCaptureMode.entries.any { it.name == "PORTRAIT" })
+        assertTrue(CameraCaptureMode.INSTANT in CameraCaptureMode.entries)
+        assertTrue(CameraCaptureMode.VIDEO in CameraCaptureMode.entries)
+
+        // 2. Preview aspect math prevents stretching on 1:1 and 9:16 viewports with rotated 16:9 sensor buffers
+        val rotated90 = floatArrayOf(
+            0f, 1f, 0f, 0f,
+            -1f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 0f, 0f, 1f
+        )
+        // Buffer is 1920x1080 rotated 90deg -> oriented aspect is 1080/1920 = 0.5625 (9:16)
+        val (sxSquare, sySquare) = com.example.ui.camera.CameraPreviewAspectMath.computeClipFillScale(
+            viewW = 1000,
+            viewH = 1000,
+            bufW = 1920,
+            bufH = 1080,
+            texMatrix = rotated90
+        )
+        assertEquals(1f, sxSquare, 0.01f)
+        assertEquals(16f / 9f, sySquare, 0.01f)
+
+        val (sxTall, syTall) = com.example.ui.camera.CameraPreviewAspectMath.computeClipFillScale(
+            viewW = 1080,
+            viewH = 1920,
+            bufW = 1920,
+            bufH = 1080,
+            texMatrix = rotated90
+        )
+        assertEquals(1f, sxTall, 0.01f)
+        assertEquals(1f, syTall, 0.01f)
+
+        // 3. All 5 requested themes keep rounded corners (>= 18.dp)
+        val requiredThemes = listOf(
+            MemoriesssThemeId.CLASSIC_CAMERA,
+            MemoriesssThemeId.PRO_MASTER,
+            MemoriesssThemeId.RANGEFINDER_CLASSIC,
+            MemoriesssThemeId.NEUMORPHIC_SOFT,
+            MemoriesssThemeId.RETRO_CAMCORDER
+        )
+        requiredThemes.forEach { themeId ->
+            val lightSpec = com.example.ui.theme.buildStyleSpec(themeId, dark = false)
+            assertTrue("Theme ${themeId.name} cardCorner must stay rounded", lightSpec.cardCorner.value >= 18f)
+            assertTrue("Theme ${themeId.name} chipCorner must stay rounded", lightSpec.chipCorner.value >= 18f)
+        }
+
+        // 4. Local storage formatting & cleanup prefs defaults
+        assertEquals("0 B", com.example.data.media.formatStorageSize(0L))
+        assertEquals("1.50 GB", com.example.data.media.formatStorageSize((1.5 * 1024 * 1024 * 1024).toLong()))
+        val prefs = UserPreferences()
+        assertFalse(prefs.navBarHidden)
+        assertFalse(prefs.autoCleanupEnabled)
+        assertEquals(com.example.data.model.AutoCleanupScope.PHOTOS_AND_VIDEOS, prefs.autoCleanupScope)
+        assertEquals(3, com.example.data.model.AutoCleanupScope.entries.size)
+    }
+
+    @Test
+    fun v69EliteYou_orientation_60fps_stab_codecs_themes_fonts_motionPhotoXmp_and_hardware() {
+        assertEquals(26, com.example.ui.theme.AppFontStyle.entries.size)
+        assertEquals(26, MemoriesssThemeId.entries.size)
+        assertEquals(3, com.example.data.model.ShootOrientation.entries.size)
+        assertEquals(6, com.example.data.model.VideoStabilizationMode.entries.size)
+        assertEquals(5, com.example.video.VideoCodecOption.entries.size)
+
+        val caps = com.example.video.DeviceVideoCapabilities(
+            supportedCodecs = com.example.video.VideoCodecOption.entries,
+            supportedResolutions = listOf(com.example.video.VideoResolutionPreset.FHD_1080P),
+            fpsByResolution = mapOf("1080p" to listOf(30, 60)),
+            maxWidthByCodec = com.example.video.VideoCodecOption.entries.associateWith { 3840 },
+            maxHeightByCodec = com.example.video.VideoCodecOption.entries.associateWith { 2160 },
+            minBitrateMbps = 4f,
+            maxBitrateMbps = 60f,
+            supportedAudioPresets = listOf(com.example.video.VideoAudioPreset.HIFI_256),
+            resolvedSampleRate = 48_000,
+            supportsStereoAudio = true,
+            sensorFpsRanges = emptyList(),
+            supportsUnlocked60Fps = true
+        )
+
+        val vertCfg = com.example.video.VideoRecordingConfig(
+            resolution = com.example.video.VideoResolutionPreset.FHD_1080P,
+            aspectRatio = AspectRatioOption.RATIO_16_9,
+            shootOrientation = com.example.data.model.ShootOrientation.VERTICAL
+        )
+        val (vw, vh) = vertCfg.resolvedVideoSize(caps, isPortraitOrientation = false)
+        assertTrue("Vertical video size should have height > width ($vw x $vh)", vh > vw)
+
+        val horizCfg = vertCfg.copy(shootOrientation = com.example.data.model.ShootOrientation.HORIZONTAL)
+        val (hw, hh) = horizCfg.resolvedVideoSize(caps, isPortraitOrientation = true)
+        assertTrue("Horizontal video size should have width > height ($hw x $hh)", hw > hh)
+
+        // Verify Android Motion Photo XMP injection + MP4 tail append
+        val minimalJpeg = byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(),
+            0xFF.toByte(), 0xDA.toByte(), 0x00, 0x02,
+            0xFF.toByte(), 0xD9.toByte()
+        )
+        val fakeMp4 = "ftypmp42_motion_payload".toByteArray(Charsets.UTF_8)
+        val combined = com.example.data.media.MotionPhotoXmpHelper.injectXmpAndAppendMp4(
+            jpegBytes = minimalJpeg,
+            mp4Bytes = fakeMp4,
+            presentationTimestampUs = 120_000L
+        )
+        assertEquals(0xFF.toByte(), combined[0])
+        assertEquals(0xD8.toByte(), combined[1])
+        assertEquals(0xFF.toByte(), combined[2])
+        assertEquals(0xE1.toByte(), combined[3])
+        val combinedStr = combined.toString(Charsets.ISO_8859_1)
+        assertTrue(combinedStr.contains("GCamera:MotionPhoto=\"1\""))
+        assertTrue(combined.copyOfRange(combined.size - fakeMp4.size, combined.size).contentEquals(fakeMp4))
+
+        // Verify DeviceHardwareSnapshot RAM math
+        val snap = com.example.data.hardware.DeviceHardwareSnapshot(
+            totalRamBytes = 8L * 1024 * 1024 * 1024,
+            availableRamBytes = 3L * 1024 * 1024 * 1024
+        )
+        assertEquals(5L * 1024 * 1024 * 1024, snap.usedRamBytes)
+        assertEquals(0.625f, snap.ramUsedFraction, 0.001f)
+    }
+
+    @Test
+    fun v89UltraElite_200Filters_signatureStocks_36Modes_and_modeProcessor() {
+        // Exactly 200 unique filters (123 existing + 77 new)
+        val all = FilmFilters.all
+        assertEquals(200, all.size)
+        assertEquals(200, all.map { it.id }.toSet().size)
+        assertEquals(77, com.example.processing.UltraEliteFilters77.all.size)
+
+        // Requested signature filters must be present inside the 77
+        val required = setOf("golden_roll", "vhs_diary", "ccd_memories", "disposable_99")
+        val ultraIds = com.example.processing.UltraEliteFilters77.all.map { it.id }.toSet()
+        assertTrue(required.all { it in ultraIds })
+
+        // New subject categories populated
+        listOf(
+            FilterCategory.PLACES,
+            FilterCategory.NATURE,
+            FilterCategory.FAMILY,
+            FilterCategory.ANIMALS,
+            FilterCategory.ARCHITECTURE,
+            FilterCategory.SHOPS
+        ).forEach { cat ->
+            assertTrue("Category ${cat.name} must contain filters", FilmFilters.byCategory(cat).isNotEmpty())
+        }
+
+        // Exactly 36 unique modes, zero duplicates of Photo Booth (BOOTH) / Macro World (MICRO)
+        val modes = CameraCaptureMode.entries
+        assertEquals(36, modes.size)
+        assertEquals(36, modes.map { it.label }.toSet().size)
+        assertTrue(CameraCaptureMode.BOOTH in modes)
+        assertTrue(CameraCaptureMode.MICRO in modes)
+        assertTrue(CameraCaptureMode.PANO_360.isPanoramaFamily)
+        assertTrue(CameraCaptureMode.PANORAMA.isPanoramaFamily)
+
+        // Test CameraModeProcessor Double Exposure blend + key mode effects
+        val a = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.rgb(200, 40, 40))
+        }
+        val b = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.rgb(30, 80, 210))
+        }
+        val blended = com.example.processing.CameraModeProcessor.blendDoubleExposure(a, b, mix = 0.5f)
+        assertEquals(32, blended.width)
+        val bPx = blended.getPixel(16, 16)
+        assertTrue(((bPx ushr 16) and 0xFF) > 100 && (bPx and 0xFF) > 100)
+        blended.recycle()
+        b.recycle()
+
+        // Test gradient image through optical & vision modes
+        val grad = android.graphics.Bitmap.createBitmap(40, 40, android.graphics.Bitmap.Config.ARGB_8888)
+        for (y in 0 until 40) {
+            for (x in 0 until 40) {
+                grad.setPixel(x, y, android.graphics.Color.rgb(x * 6, y * 6, ((x + y) * 3).coerceIn(0, 255)))
+            }
+        }
+        listOf(
+            CameraCaptureMode.THERMAL_VISION,
+            CameraCaptureMode.INFRARED_VISION,
+            CameraCaptureMode.NIGHT_VISION,
+            CameraCaptureMode.NOIR,
+            CameraCaptureMode.MIRROR_WORLD,
+            CameraCaptureMode.KALEIDOSCOPE,
+            CameraCaptureMode.FISHEYE_STUDIO,
+            CameraCaptureMode.XPAN_PANORAMA
+        ).forEach { mode ->
+            val out = com.example.processing.CameraModeProcessor.applyModeEffect(grad, mode)
+            assertTrue("Mode ${mode.name} produced empty bitmap", out.width > 0 && out.height > 0)
+            if (mode == CameraCaptureMode.XPAN_PANORAMA) {
+                assertTrue("XPan should crop wider than source", out.width.toFloat() / out.height > 1.8f)
+            }
+            if (out !== grad) out.recycle()
+        }
+        grad.recycle()
+        a.recycle()
+    }
 }
+

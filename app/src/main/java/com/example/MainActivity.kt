@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,11 +27,18 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CameraAlt
@@ -163,7 +171,12 @@ private fun MemoriesssRoot(viewModel: MemoriesssViewModel) {
 
     val isCameraTab = selectedTab == AppTab.CAMERA
     val navInsetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val floatingBarPadding = PaddingValues(bottom = 86.dp + navInsetBottom)
+    val animatedBarSpace by animateDpAsState(
+        targetValue = if (prefs.navBarHidden) 56.dp + navInsetBottom else 86.dp + navInsetBottom,
+        animationSpec = MemoriesssMotion.SnappyDpSpring,
+        label = "floatingBarSpace"
+    )
+    val floatingBarPadding = PaddingValues(bottom = animatedBarSpace)
 
     BoxWithConstraints(
         modifier = Modifier
@@ -173,13 +186,20 @@ private fun MemoriesssRoot(viewModel: MemoriesssViewModel) {
                 if (isCameraTab) it.padding(0.dp) else it
             }
     ) {
-        val useRail = maxWidth >= 720.dp
+        val useRail = maxWidth >= 720.dp || maxWidth > maxHeight + 40.dp
+        val isCompactHeight = maxHeight < 500.dp
 
         if (useRail) {
-            Row(modifier = Modifier.fillMaxSize()) {
+            val railInsets = WindowInsets.statusBars.union(WindowInsets.navigationBars)
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
                 NavigationRail(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurface,
+                    windowInsets = WindowInsets.displayCutout.union(railInsets),
                     modifier = Modifier.fillMaxHeight()
                 ) {
                     AppTab.entries.forEach { tab ->
@@ -188,7 +208,10 @@ private fun MemoriesssRoot(viewModel: MemoriesssViewModel) {
                             selected = selected,
                             onClick = { viewModel.selectTab(tab) },
                             icon = { TabIcon(tab, selected) },
-                            label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
+                            label = if (isCompactHeight) null else {
+                                { Text(tab.label, style = MaterialTheme.typography.labelMedium) }
+                            },
+                            alwaysShowLabel = !isCompactHeight,
                             colors = androidx.compose.material3.NavigationRailItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 selectedTextColor = MaterialTheme.colorScheme.onSurface,
@@ -200,21 +223,33 @@ private fun MemoriesssRoot(viewModel: MemoriesssViewModel) {
                         )
                     }
                 }
-                Scaffold(
-                    snackbarHost = {
-                        SnackbarHost(snackbarHostState) { data ->
-                            Snackbar(
-                                snackbarData = data,
-                                shape = MaterialTheme.shapes.extraLarge,
-                                containerColor = MaterialTheme.colorScheme.inverseSurface,
-                                contentColor = MaterialTheme.colorScheme.inverseOnSurface
-                            )
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.background,
-                    modifier = Modifier.weight(1f)
-                ) { innerPadding ->
-                    TabContent(selectedTab, viewModel, innerPadding)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.background)
+                        .windowInsetsPadding(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.End)
+                                .union(WindowInsets.navigationBars.only(WindowInsetsSides.End))
+                        )
+                ) {
+                    TabContent(selectedTab, viewModel, PaddingValues(0.dp))
+
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .padding(top = 8.dp, start = 16.dp, end = 16.dp)
+                            .widthIn(max = 420.dp)
+                    ) { data ->
+                        Snackbar(
+                            snackbarData = data,
+                            shape = MaterialTheme.shapes.extraLarge,
+                            containerColor = MaterialTheme.colorScheme.inverseSurface,
+                            contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                        )
+                    }
                 }
             }
         } else {
@@ -225,7 +260,11 @@ private fun MemoriesssRoot(viewModel: MemoriesssViewModel) {
                     hostState = snackbarHostState,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 92.dp + navInsetBottom, start = 20.dp, end = 20.dp)
+                        .padding(
+                            bottom = (if (prefs.navBarHidden) 66.dp else 92.dp) + navInsetBottom,
+                            start = 20.dp,
+                            end = 20.dp
+                        )
                 ) { data ->
                     Snackbar(
                         snackbarData = data,
@@ -235,7 +274,7 @@ private fun MemoriesssRoot(viewModel: MemoriesssViewModel) {
                     )
                 }
 
-                // True M3 Expressive Floating Toolbar + Detached Morphing Companion FAB
+                // True M3 Expressive Hideable & Draggable Floating Pill Bar + Companion FAB
                 val (fabIcon, fabDesc, fabAction) = when (selectedTab) {
                     AppTab.CAMERA -> Triple(Icons.Filled.PhotoLibrary, "Open Memories") { viewModel.selectTab(AppTab.MEMORIES) }
                     AppTab.MEMORIES -> Triple(Icons.Filled.CameraAlt, "Take Photo") { viewModel.selectTab(AppTab.CAMERA) }
@@ -247,11 +286,13 @@ private fun MemoriesssRoot(viewModel: MemoriesssViewModel) {
                     selectedTab = selectedTab,
                     isCameraMode = isCameraTab,
                     hapticsEnabled = prefs.hapticsEnabled,
+                    isHidden = prefs.navBarHidden,
+                    onToggleHidden = { viewModel.setNavBarHidden(it) },
                     companionIcon = fabIcon,
                     companionDescription = fabDesc,
                     onCompanionClick = fabAction,
                     onTabSelected = { viewModel.selectTab(it) },
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }

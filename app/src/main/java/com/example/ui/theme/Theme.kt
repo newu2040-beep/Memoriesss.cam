@@ -17,6 +17,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
@@ -53,7 +54,12 @@ enum class MemoriesssThemeId(
     PRO_MASTER("Pro Master", "Fuji · Kodak · Canon · Sony HUD", ProMasterPrimary, ProMasterSecondary, ProMasterBgDark, isDarkSwatch = true, paradigmTag = "PRO UI"),
     RANGEFINDER_CLASSIC("Rangefinder", "Brass, leatherette & frame counter", RangefinderPrimary, RangefinderTertiary, RangefinderBgLight, paradigmTag = "CLASSIC UI"),
     NEUMORPHIC_SOFT("Neumorphic", "Soft dual-shadow clay controls", NeumorphicPrimary, NeumorphicSecondary, NeumorphicBgLight, paradigmTag = "NEUMORPHIC"),
-    RETRO_CAMCORDER("Retro 90s", "CRT camcorder OSD & hard shadows", RetroPrimary, RetroSecondary, RetroBgLight, paradigmTag = "RETRO UI")
+    RETRO_CAMCORDER("Retro 90s", "CRT camcorder OSD & hard shadows", RetroPrimary, RetroSecondary, RetroBgLight, paradigmTag = "RETRO UI"),
+    ELITE_ROYAL_INDIGO("Elite Indigo", "Flagship royal indigo & coral rose", EliteIndigoPrimary, EliteIndigoSecondary, EliteIndigoBgLight, paradigmTag = "ELITE YOU"),
+    EMERALD_GLASS("Emerald Glass", "Botanical jade & aurora seafoam", EmeraldGlassPrimary, EmeraldGlassSecondary, EmeraldGlassBgLight, paradigmTag = "ELITE YOU"),
+    CRIMSON_VELVET("Crimson Velvet", "Cinema carmine & amber glow", CrimsonVelvetPrimary, CrimsonVelvetSecondary, CrimsonVelvetBgDark, isDarkSwatch = true, paradigmTag = "ELITE YOU"),
+    SOLAR_GOLD("Solar Gold", "Saffron bronze & warm tungsten", SolarGoldPrimary, SolarGoldSecondary, SolarGoldBgLight, paradigmTag = "ELITE YOU"),
+    ARCTIC_COBALT("Arctic Cobalt", "Sapphire ice & electric cyan", ArcticCobaltPrimary, ArcticCobaltSecondary, ArcticCobaltBgDark, isDarkSwatch = true, paradigmTag = "ELITE YOU")
 }
 
 enum class CameraUiParadigm(val badge: String) {
@@ -1259,11 +1265,11 @@ private fun buildColorScheme(id: MemoriesssThemeId, dark: Boolean): ColorScheme 
         outline = Color(0xFF9AA0AB),
         outlineVariant = Color(0xFFCFD3DA)
     ).withMemoriesssTonalRoles(
-        containerLowest = Color(0xFFFFFFFF),
-        containerLow = Color(0xFFF2F3F5),
-        container = Color(0xFFE7E9EC),
-        containerHigh = Color(0xFFDBDEE3),
-        containerHighest = Color(0xFFCED2D9),
+        containerLowest = Color(0xFFECEEF2),
+        containerLow = Color(0xFFE7E9EE),
+        container = Color(0xFFDFE2E7),
+        containerHigh = Color(0xFFD5D9E0),
+        containerHighest = Color(0xFFCACFD8),
         onTertiaryColor = Color.White,
         tertiaryCont = Color(0xFFC5F2E2),
         onTertiaryCont = Color(0xFF063827),
@@ -1457,9 +1463,319 @@ private fun buildColorScheme(id: MemoriesssThemeId, dark: Boolean): ColorScheme 
         invOnSurface = Color(0xFFFBF5E4),
         invPrimary = RetroTertiary
     )
+
+    MemoriesssThemeId.ELITE_ROYAL_INDIGO -> if (dark) darkColorScheme(
+        primary = Color(0xFFA5A6FF),
+        onPrimary = Color(0xFF160E6B),
+        primaryContainer = Color(0xFF2B2494),
+        onPrimaryContainer = Color(0xFFE2E0FF),
+        secondary = Color(0xFFFF86B7),
+        onSecondary = Color(0xFF590029),
+        secondaryContainer = Color(0xFF7D0940),
+        onSecondaryContainer = Color(0xFFFFD8E8),
+        tertiary = Color(0xFFFBBF24),
+        background = EliteIndigoBgDark,
+        onBackground = Color(0xFFECECFF),
+        surface = EliteIndigoSurfaceDark,
+        onSurface = Color(0xFFECECFF),
+        surfaceVariant = EliteIndigoSurfaceVarDark,
+        onSurfaceVariant = Color(0xFFC1C1E6),
+        outline = Color(0xFF52528A),
+        outlineVariant = Color(0xFF2E2E5C)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFF070714),
+        containerLow = Color(0xFF111126),
+        container = Color(0xFF171732),
+        containerHigh = Color(0xFF212144),
+        containerHighest = Color(0xFF2B2B56),
+        onTertiaryColor = Color(0xFF3E2800),
+        tertiaryCont = Color(0xFF5B3B00),
+        onTertiaryCont = Color(0xFFFFE59E),
+        invSurface = Color(0xFFECECFF),
+        invOnSurface = Color(0xFF14142B),
+        invPrimary = EliteIndigoPrimary
+    ) else lightColorScheme(
+        primary = EliteIndigoPrimary,
+        onPrimary = Color.White,
+        primaryContainer = EliteIndigoPrimaryContainer,
+        onPrimaryContainer = Color(0xFF140D66),
+        secondary = EliteIndigoSecondary,
+        onSecondary = Color.White,
+        secondaryContainer = EliteIndigoSecondaryContainer,
+        onSecondaryContainer = Color(0xFF520024),
+        tertiary = EliteIndigoTertiary,
+        background = EliteIndigoBgLight,
+        onBackground = Color(0xFF121230),
+        surface = EliteIndigoSurfaceLight,
+        onSurface = Color(0xFF121230),
+        surfaceVariant = EliteIndigoSurfaceVarLight,
+        onSurfaceVariant = Color(0xFF474775),
+        outline = Color(0xFFA7A7D9),
+        outlineVariant = Color(0xFFD2D2F2)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFFF0F0FD),
+        containerLow = Color(0xFFEBEBFD),
+        container = Color(0xFFDFDFFA),
+        containerHigh = Color(0xFFD2D2F5),
+        containerHighest = Color(0xFFC3C3EE),
+        onTertiaryColor = Color(0xFF332000),
+        tertiaryCont = Color(0xFFFFEBB8),
+        onTertiaryCont = Color(0xFF402A00),
+        invSurface = Color(0xFF161634),
+        invOnSurface = Color(0xFFF0F0FD),
+        invPrimary = Color(0xFFA5A6FF)
+    )
+
+    MemoriesssThemeId.EMERALD_GLASS -> if (dark) darkColorScheme(
+        primary = Color(0xFF5EEAD4),
+        onPrimary = Color(0xFF00382C),
+        primaryContainer = Color(0xFF05523E),
+        onPrimaryContainer = Color(0xFFA7F3D0),
+        secondary = Color(0xFF7DD3FC),
+        onSecondary = Color(0xFF003549),
+        secondaryContainer = Color(0xFF084C6E),
+        onSecondaryContainer = Color(0xFFCDEEFF),
+        tertiary = Color(0xFFFBBF24),
+        background = EmeraldGlassBgDark,
+        onBackground = Color(0xFFE2F7F0),
+        surface = EmeraldGlassSurfaceDark,
+        onSurface = Color(0xFFE2F7F0),
+        surfaceVariant = EmeraldGlassSurfaceVarDark,
+        onSurfaceVariant = Color(0xFFAED3C7),
+        outline = Color(0xFF3C6E5F),
+        outlineVariant = Color(0xFF214237)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFF05110E),
+        containerLow = Color(0xFF0D1F1A),
+        container = Color(0xFF132922),
+        containerHigh = Color(0xFF1A352C),
+        containerHighest = Color(0xFF234439),
+        onTertiaryColor = Color(0xFF3D2700),
+        tertiaryCont = Color(0xFF573900),
+        onTertiaryCont = Color(0xFFFFE4A0),
+        invSurface = Color(0xFFE2F7F0),
+        invOnSurface = Color(0xFF10241E),
+        invPrimary = EmeraldGlassPrimary
+    ) else lightColorScheme(
+        primary = EmeraldGlassPrimary,
+        onPrimary = Color.White,
+        primaryContainer = EmeraldGlassPrimaryContainer,
+        onPrimaryContainer = Color(0xFF003826),
+        secondary = EmeraldGlassSecondary,
+        onSecondary = Color.White,
+        secondaryContainer = EmeraldGlassSecondaryContainer,
+        onSecondaryContainer = Color(0xFF003247),
+        tertiary = EmeraldGlassTertiary,
+        background = EmeraldGlassBgLight,
+        onBackground = Color(0xFF0B241C),
+        surface = EmeraldGlassSurfaceLight,
+        onSurface = Color(0xFF0B241C),
+        surfaceVariant = EmeraldGlassSurfaceVarLight,
+        onSurfaceVariant = Color(0xFF3A6153),
+        outline = Color(0xFF93C7B5),
+        outlineVariant = Color(0xFFC2E3D7)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFFEAF7F2),
+        containerLow = Color(0xFFE2F4ED),
+        container = Color(0xFFD2EDE3),
+        containerHigh = Color(0xFFC1E4D7),
+        containerHighest = Color(0xFFB0DBC9),
+        onTertiaryColor = Color.White,
+        tertiaryCont = Color(0xFFFFE8BA),
+        onTertiaryCont = Color(0xFF3E2600),
+        invSurface = Color(0xFF10241E),
+        invOnSurface = Color(0xFFEAF7F2),
+        invPrimary = Color(0xFF5EEAD4)
+    )
+
+    MemoriesssThemeId.CRIMSON_VELVET -> if (dark) darkColorScheme(
+        primary = Color(0xFFFF8A8A),
+        onPrimary = Color(0xFF5C0505),
+        primaryContainer = Color(0xFF841010),
+        onPrimaryContainer = Color(0xFFFFDAD6),
+        secondary = Color(0xFFFFB284),
+        onSecondary = Color(0xFF522000),
+        secondaryContainer = Color(0xFF753006),
+        onSecondaryContainer = Color(0xFFFFDEC9),
+        tertiary = Color(0xFFFACC15),
+        background = CrimsonVelvetBgDark,
+        onBackground = Color(0xFFFCECEC),
+        surface = CrimsonVelvetSurfaceDark,
+        onSurface = Color(0xFFFCECEC),
+        surfaceVariant = CrimsonVelvetSurfaceVarDark,
+        onSurfaceVariant = Color(0xFFDDBBBB),
+        outline = Color(0xFF75474D),
+        outlineVariant = Color(0xFF47252B)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFF120709),
+        containerLow = Color(0xFF200E11),
+        container = Color(0xFF2B1418),
+        containerHigh = Color(0xFF381C21),
+        containerHighest = Color(0xFF47252B),
+        onTertiaryColor = Color(0xFF3B2D00),
+        tertiaryCont = Color(0xFF544100),
+        onTertiaryCont = Color(0xFFFFEB99),
+        invSurface = Color(0xFFFCECEC),
+        invOnSurface = Color(0xFF261215),
+        invPrimary = CrimsonVelvetPrimary
+    ) else lightColorScheme(
+        primary = CrimsonVelvetPrimary,
+        onPrimary = Color.White,
+        primaryContainer = CrimsonVelvetPrimaryContainer,
+        onPrimaryContainer = Color(0xFF4D0505),
+        secondary = CrimsonVelvetSecondary,
+        onSecondary = Color.White,
+        secondaryContainer = CrimsonVelvetSecondaryContainer,
+        onSecondaryContainer = Color(0xFF471A00),
+        tertiary = CrimsonVelvetTertiary,
+        background = CrimsonVelvetBgLight,
+        onBackground = Color(0xFF2B1012),
+        surface = CrimsonVelvetSurfaceLight,
+        onSurface = Color(0xFF2B1012),
+        surfaceVariant = CrimsonVelvetSurfaceVarLight,
+        onSurfaceVariant = Color(0xFF724A4E),
+        outline = Color(0xFFD4A7AB),
+        outlineVariant = Color(0xFFECD0D2)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFFFBF0F0),
+        containerLow = Color(0xFFF9EAEB),
+        container = Color(0xFFF3DDDD),
+        containerHigh = Color(0xFFECCFCF),
+        containerHighest = Color(0xFFE3C0C1),
+        onTertiaryColor = Color(0xFF332600),
+        tertiaryCont = Color(0xFFFFEEAC),
+        onTertiaryCont = Color(0xFF3D2D00),
+        invSurface = Color(0xFF281215),
+        invOnSurface = Color(0xFFFBF0F0),
+        invPrimary = Color(0xFFFF8A8A)
+    )
+
+    MemoriesssThemeId.SOLAR_GOLD -> if (dark) darkColorScheme(
+        primary = Color(0xFFFBBF24),
+        onPrimary = Color(0xFF422800),
+        primaryContainer = Color(0xFF613D00),
+        onPrimaryContainer = Color(0xFFFFE5BD),
+        secondary = Color(0xFFFDBA74),
+        onSecondary = Color(0xFF4A2200),
+        secondaryContainer = Color(0xFF693304),
+        onSecondaryContainer = Color(0xFFFFDEC2),
+        tertiary = Color(0xFFA3E635),
+        background = SolarGoldBgDark,
+        onBackground = Color(0xFFFAF2E4),
+        surface = SolarGoldSurfaceDark,
+        onSurface = Color(0xFFFAF2E4),
+        surfaceVariant = SolarGoldSurfaceVarDark,
+        onSurfaceVariant = Color(0xFFD4C2A3),
+        outline = Color(0xFF735E3C),
+        outlineVariant = Color(0xFF45361F)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFF120E06),
+        containerLow = Color(0xFF20190C),
+        container = Color(0xFF2B2111),
+        containerHigh = Color(0xFF382B16),
+        containerHighest = Color(0xFF46371D),
+        onTertiaryColor = Color(0xFF1E3600),
+        tertiaryCont = Color(0xFF2F5005),
+        onTertiaryCont = Color(0xFFD9F99D),
+        invSurface = Color(0xFFFAF2E4),
+        invOnSurface = Color(0xFF261E0F),
+        invPrimary = SolarGoldPrimary
+    ) else lightColorScheme(
+        primary = SolarGoldPrimary,
+        onPrimary = Color.White,
+        primaryContainer = SolarGoldPrimaryContainer,
+        onPrimaryContainer = Color(0xFF402400),
+        secondary = SolarGoldSecondary,
+        onSecondary = Color.White,
+        secondaryContainer = SolarGoldSecondaryContainer,
+        onSecondaryContainer = Color(0xFF421D00),
+        tertiary = SolarGoldTertiary,
+        background = SolarGoldBgLight,
+        onBackground = Color(0xFF291F0C),
+        surface = SolarGoldSurfaceLight,
+        onSurface = Color(0xFF291F0C),
+        surfaceVariant = SolarGoldSurfaceVarLight,
+        onSurfaceVariant = Color(0xFF6B5939),
+        outline = Color(0xFFCBB68E),
+        outlineVariant = Color(0xFFE7D7BA)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFFFDF5E6),
+        containerLow = Color(0xFFFAF0DA),
+        container = Color(0xFFF3E4C6),
+        containerHigh = Color(0xFFEBD7B0),
+        containerHighest = Color(0xFFE2CA99),
+        onTertiaryColor = Color.White,
+        tertiaryCont = Color(0xFFDCEFC2),
+        onTertiaryCont = Color(0xFF1F3802),
+        invSurface = Color(0xFF261E0F),
+        invOnSurface = Color(0xFFFDF5E6),
+        invPrimary = Color(0xFFFBBF24)
+    )
+
+    MemoriesssThemeId.ARCTIC_COBALT -> if (dark) darkColorScheme(
+        primary = Color(0xFF93C5FD),
+        onPrimary = Color(0xFF002D6B),
+        primaryContainer = Color(0xFF0C4196),
+        onPrimaryContainer = Color(0xFFD6E4FF),
+        secondary = Color(0xFF67E8F9),
+        onSecondary = Color(0xFF003640),
+        secondaryContainer = Color(0xFF065260),
+        onSecondaryContainer = Color(0xFFC5F4FC),
+        tertiary = Color(0xFFA5B4FC),
+        background = ArcticCobaltBgDark,
+        onBackground = Color(0xFFE8F0FC),
+        surface = ArcticCobaltSurfaceDark,
+        onSurface = Color(0xFFE8F0FC),
+        surfaceVariant = ArcticCobaltSurfaceVarDark,
+        onSurfaceVariant = Color(0xFFB3C4E0),
+        outline = Color(0xFF47608C),
+        outlineVariant = Color(0xFF243554)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFF060B16),
+        containerLow = Color(0xFF0E1729),
+        container = Color(0xFF142038),
+        containerHigh = Color(0xFF1C2C4A),
+        containerHighest = Color(0xFF25395E),
+        onTertiaryColor = Color(0xFF1B1F6B),
+        tertiaryCont = Color(0xFF313894),
+        onTertiaryCont = Color(0xFFE0E5FF),
+        invSurface = Color(0xFFE8F0FC),
+        invOnSurface = Color(0xFF121C30),
+        invPrimary = ArcticCobaltPrimary
+    ) else lightColorScheme(
+        primary = ArcticCobaltPrimary,
+        onPrimary = Color.White,
+        primaryContainer = ArcticCobaltPrimaryContainer,
+        onPrimaryContainer = Color(0xFF06256E),
+        secondary = ArcticCobaltSecondary,
+        onSecondary = Color.White,
+        secondaryContainer = ArcticCobaltSecondaryContainer,
+        onSecondaryContainer = Color(0xFF003540),
+        tertiary = ArcticCobaltTertiary,
+        background = ArcticCobaltBgLight,
+        onBackground = Color(0xFF0C1830),
+        surface = ArcticCobaltSurfaceLight,
+        onSurface = Color(0xFF0C1830),
+        surfaceVariant = ArcticCobaltSurfaceVarLight,
+        onSurfaceVariant = Color(0xFF3E5275),
+        outline = Color(0xFF9DB4D9),
+        outlineVariant = Color(0xFFC8D8F0)
+    ).withMemoriesssTonalRoles(
+        containerLowest = Color(0xFFECF2FC),
+        containerLow = Color(0xFFE3ECFB),
+        container = Color(0xFFD4E2F8),
+        containerHigh = Color(0xFFC4D7F4),
+        containerHighest = Color(0xFFB3CBEF),
+        onTertiaryColor = Color.White,
+        tertiaryCont = Color(0xFFE0E3FF),
+        onTertiaryCont = Color(0xFF191D6E),
+        invSurface = Color(0xFF121C30),
+        invOnSurface = Color(0xFFECF2FC),
+        invPrimary = Color(0xFF93C5FD)
+    )
 }
 
-private fun buildStyleSpec(id: MemoriesssThemeId, dark: Boolean): MemoriesssStyleSpec = when (id) {
+internal fun buildStyleSpec(id: MemoriesssThemeId, dark: Boolean): MemoriesssStyleSpec = when (id) {
     MemoriesssThemeId.SKYLIGHT -> MemoriesssStyleSpec(
         themeId = id,
         cardCorner = 28.dp,
@@ -1553,8 +1869,8 @@ private fun buildStyleSpec(id: MemoriesssThemeId, dark: Boolean): MemoriesssStyl
     )
     MemoriesssThemeId.VINTAGE_FILM -> MemoriesssStyleSpec(
         themeId = id,
-        cardCorner = 18.dp,
-        chipCorner = 14.dp,
+        cardCorner = 22.dp,
+        chipCorner = 18.dp,
         cardBorderWidth = 1.5.dp,
         shutterRingColor = Color(0xFFF6E6CD),
         shutterInnerColor = Color(0xFFFFFAF2),
@@ -1566,8 +1882,8 @@ private fun buildStyleSpec(id: MemoriesssThemeId, dark: Boolean): MemoriesssStyl
     )
     MemoriesssThemeId.MINIMAL_WHITE -> MemoriesssStyleSpec(
         themeId = id,
-        cardCorner = 16.dp,
-        chipCorner = 12.dp,
+        cardCorner = 22.dp,
+        chipCorner = 18.dp,
         cardBorderWidth = 0.75.dp,
         shutterRingColor = if (dark) Color(0xFFFAFAFA) else Color.White,
         shutterInnerColor = Color.White,
@@ -1618,8 +1934,8 @@ private fun buildStyleSpec(id: MemoriesssThemeId, dark: Boolean): MemoriesssStyl
     )
     MemoriesssThemeId.CLASSIC_CAMERA -> MemoriesssStyleSpec(
         themeId = id,
-        cardCorner = 14.dp,
-        chipCorner = 10.dp,
+        cardCorner = 22.dp,
+        chipCorner = 20.dp,
         cardBorderWidth = 1.5.dp,
         shutterRingColor = Color(0xFFDADCE0),
         shutterInnerColor = Color(0xFFC73E3A),
@@ -1683,8 +1999,8 @@ private fun buildStyleSpec(id: MemoriesssThemeId, dark: Boolean): MemoriesssStyl
     )
     MemoriesssThemeId.PRO_MASTER -> MemoriesssStyleSpec(
         themeId = id,
-        cardCorner = 4.dp,
-        chipCorner = 4.dp,
+        cardCorner = 20.dp,
+        chipCorner = 18.dp,
         cardBorderWidth = 1.dp,
         shutterRingColor = ProMasterGold,
         shutterInnerColor = ProMasterPrimary,
@@ -1697,8 +2013,8 @@ private fun buildStyleSpec(id: MemoriesssThemeId, dark: Boolean): MemoriesssStyl
     )
     MemoriesssThemeId.RANGEFINDER_CLASSIC -> MemoriesssStyleSpec(
         themeId = id,
-        cardCorner = 12.dp,
-        chipCorner = 8.dp,
+        cardCorner = 22.dp,
+        chipCorner = 18.dp,
         cardBorderWidth = 1.5.dp,
         shutterRingColor = RangefinderTertiary,
         shutterInnerColor = RangefinderPrimary,
@@ -1711,8 +2027,8 @@ private fun buildStyleSpec(id: MemoriesssThemeId, dark: Boolean): MemoriesssStyl
     )
     MemoriesssThemeId.NEUMORPHIC_SOFT -> MemoriesssStyleSpec(
         themeId = id,
-        cardCorner = 24.dp,
-        chipCorner = 22.dp,
+        cardCorner = 26.dp,
+        chipCorner = 24.dp,
         cardBorderWidth = 0.dp,
         shutterRingColor = if (dark) Color(0xFF282D35) else Color(0xFFE6EAF0),
         shutterInnerColor = if (dark) Color(0xFF7B90FF) else NeumorphicPrimary,
@@ -1725,8 +2041,8 @@ private fun buildStyleSpec(id: MemoriesssThemeId, dark: Boolean): MemoriesssStyl
     )
     MemoriesssThemeId.RETRO_CAMCORDER -> MemoriesssStyleSpec(
         themeId = id,
-        cardCorner = 2.dp,
-        chipCorner = 2.dp,
+        cardCorner = 20.dp,
+        chipCorner = 18.dp,
         cardBorderWidth = 2.dp,
         shutterRingColor = RetroTertiary,
         shutterInnerColor = RetroPrimary,
@@ -1736,6 +2052,71 @@ private fun buildStyleSpec(id: MemoriesssThemeId, dark: Boolean): MemoriesssStyl
         polaroidDefaultBg = Color(0xFFFBF5E4),
         filmAccentLabel = "VHS SP",
         uiParadigm = CameraUiParadigm.RETRO_PIXEL
+    )
+    MemoriesssThemeId.ELITE_ROYAL_INDIGO -> MemoriesssStyleSpec(
+        themeId = id,
+        cardCorner = 28.dp,
+        chipCorner = 50.dp,
+        cardBorderWidth = 1.dp,
+        shutterRingColor = Color(0xFFE0DEFF),
+        shutterInnerColor = Color.White,
+        shutterAccentColor = EliteIndigoPrimary,
+        displayFont = SoraFontFamily,
+        labelFont = InterFontFamily,
+        polaroidDefaultBg = Color(0xFFF2F2FD),
+        filmAccentLabel = "ELITE 400"
+    )
+    MemoriesssThemeId.EMERALD_GLASS -> MemoriesssStyleSpec(
+        themeId = id,
+        cardCorner = 28.dp,
+        chipCorner = 50.dp,
+        cardBorderWidth = 1.dp,
+        shutterRingColor = Color(0xFFC2F5E3),
+        shutterInnerColor = Color.White,
+        shutterAccentColor = EmeraldGlassPrimary,
+        displayFont = ManropeFontFamily,
+        labelFont = InterFontFamily,
+        polaroidDefaultBg = Color(0xFFEBF7F2),
+        filmAccentLabel = "JADE 200"
+    )
+    MemoriesssThemeId.CRIMSON_VELVET -> MemoriesssStyleSpec(
+        themeId = id,
+        cardCorner = 24.dp,
+        chipCorner = 50.dp,
+        cardBorderWidth = 1.25.dp,
+        shutterRingColor = Color(0xFFFFDAD6),
+        shutterInnerColor = Color(0xFFFFF2F2),
+        shutterAccentColor = CrimsonVelvetPrimary,
+        displayFont = CormorantGaramondFontFamily,
+        labelFont = RobotoMonoFontFamily,
+        polaroidDefaultBg = Color(0xFFF9ECEC),
+        filmAccentLabel = "CINE 500T"
+    )
+    MemoriesssThemeId.SOLAR_GOLD -> MemoriesssStyleSpec(
+        themeId = id,
+        cardCorner = 26.dp,
+        chipCorner = 50.dp,
+        cardBorderWidth = 1.dp,
+        shutterRingColor = Color(0xFFFFE5BD),
+        shutterInnerColor = Color.White,
+        shutterAccentColor = SolarGoldPrimary,
+        displayFont = LexendFontFamily,
+        labelFont = RobotoMonoFontFamily,
+        polaroidDefaultBg = Color(0xFFFAF2E1),
+        filmAccentLabel = "GOLD 800"
+    )
+    MemoriesssThemeId.ARCTIC_COBALT -> MemoriesssStyleSpec(
+        themeId = id,
+        cardCorner = 28.dp,
+        chipCorner = 50.dp,
+        cardBorderWidth = 1.dp,
+        shutterRingColor = Color(0xFFD6E4FF),
+        shutterInnerColor = Color.White,
+        shutterAccentColor = ArcticCobaltPrimary,
+        displayFont = ArchivoFontFamily,
+        labelFont = RobotoMonoFontFamily,
+        polaroidDefaultBg = Color(0xFFEBF1FB),
+        filmAccentLabel = "ICE 100"
     )
 }
 
@@ -1771,6 +2152,7 @@ fun MemoriesssTheme(
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
+                window.decorView.setBackgroundColor(colorScheme.background.toArgb())
                 WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
                 WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !darkTheme
             }

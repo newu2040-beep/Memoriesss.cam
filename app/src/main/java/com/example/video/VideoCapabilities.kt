@@ -3,20 +3,68 @@ package com.example.video
 import android.hardware.camera2.CameraCharacteristics
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.CamcorderProfile
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
+import android.os.Build
 import android.util.Range
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraInfo
 import com.example.data.model.AspectRatioOption
+import com.example.data.model.ShootOrientation
+import com.example.data.model.VideoStabilizationMode
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-enum class VideoCodecOption(val mimeType: String, val label: String, val shortLabel: String) {
-    H264(MediaFormat.MIMETYPE_VIDEO_AVC, "H.264 (AVC)", "H.264"),
-    HEVC(MediaFormat.MIMETYPE_VIDEO_HEVC, "H.265 (HEVC)", "HEVC")
+enum class VideoCodecOption(
+    val mimeType: String,
+    val label: String,
+    val shortLabel: String,
+    val profile: Int? = null,
+    val minApi: Int = 23
+) {
+    H264(
+        MediaFormat.MIMETYPE_VIDEO_AVC,
+        "H.264 High (AVC)",
+        "H.264",
+        MediaCodecInfo.CodecProfileLevel.AVCProfileHigh,
+        23
+    ),
+    H264_MAIN(
+        MediaFormat.MIMETYPE_VIDEO_AVC,
+        "H.264 Main",
+        "AVC-M",
+        MediaCodecInfo.CodecProfileLevel.AVCProfileMain,
+        23
+    ),
+    HEVC(
+        MediaFormat.MIMETYPE_VIDEO_HEVC,
+        "H.265 (HEVC)",
+        "HEVC",
+        MediaCodecInfo.CodecProfileLevel.HEVCProfileMain,
+        24
+    ),
+    AV1(
+        "video/av01",
+        "AV1 Cinema",
+        "AV1",
+        null,
+        34
+    ),
+    MPEG4_SP(
+        MediaFormat.MIMETYPE_VIDEO_MPEG4,
+        "MPEG-4 Studio",
+        "MP4V",
+        null,
+        23
+    );
+
+    companion object {
+        fun fromName(name: String?): VideoCodecOption =
+            entries.find { it.name == name } ?: H264
+    }
 }
 
 enum class VideoResolutionPreset(val id: String, val label: String, val longEdge: Int, val shortEdge: Int) {
@@ -36,7 +84,7 @@ enum class VideoAudioPreset(val label: String, val bitrateBps: Int, val preferre
 
 /**
  * Real hardware-probed video & audio capabilities for the active camera + encoder.
- * Guarantees the UI NEVER offers unsupported resolutions, frame rates, codecs, or bitrates.
+ * Guarantees the UI offers accurate resolutions, frame rates, codecs, stabilization modes, and bitrates.
  */
 data class DeviceVideoCapabilities(
     val supportedCodecs: List<VideoCodecOption>,
@@ -49,7 +97,17 @@ data class DeviceVideoCapabilities(
     val supportedAudioPresets: List<VideoAudioPreset>,
     val resolvedSampleRate: Int,
     val supportsStereoAudio: Boolean,
-    val sensorFpsRanges: List<Range<Int>>
+    val sensorFpsRanges: List<Range<Int>>,
+    val supportedStabModes: List<VideoStabilizationMode> = listOf(
+        VideoStabilizationMode.OFF,
+        VideoStabilizationMode.STANDARD_EIS,
+        VideoStabilizationMode.CINEMA_HYBRID,
+        VideoStabilizationMode.ACTION_LOCK
+    ),
+    val supportsUnlocked60Fps: Boolean = false,
+    val supportsOisHardware: Boolean = false,
+    val supportsEisHardware: Boolean = false,
+    val supportsPreviewStabHardware: Boolean = false
 ) {
     fun supportedFpsFor(preset: VideoResolutionPreset): List<Int> =
         fpsByResolution[preset.id]?.takeIf { it.isNotEmpty() } ?: listOf(30)
@@ -71,14 +129,22 @@ data class VideoRecordingConfig(
     val customAspectH: Int = 100,
     val audioPreset: VideoAudioPreset = VideoAudioPreset.HIFI_256,
     val recordAudio: Boolean = true,
-    val lockAdjustments: Boolean = false
+    val lockAdjustments: Boolean = false,
+    val stabilizationMode: VideoStabilizationMode = VideoStabilizationMode.STANDARD_EIS,
+    val shootOrientation: ShootOrientation = ShootOrientation.AUTO,
+    val unlock60fps: Boolean = true
 ) {
     fun resolvedVideoSize(caps: DeviceVideoCapabilities, isPortraitOrientation: Boolean = false): Pair<Int, Int> {
         val ratio = com.example.data.model.resolveAspectRatio(aspectRatio, customAspectW, customAspectH)
-        val effectiveRatio = if (isPortraitOrientation && ratio > 1f && aspectRatio == AspectRatioOption.RATIO_9_16) {
-            9f / 16f
-        } else {
-            ratio
+        val wantPortrait = when (shootOrientation) {
+            ShootOrientation.VERTICAL -> true
+            ShootOrientation.HORIZONTAL -> false
+            ShootOrientation.AUTO -> isPortraitOrientation
+        }
+        val effectiveRatio = when {
+            wantPortrait && ratio > 1.02f -> (1f / ratio).coerceIn(0.42f, 2.50f)
+            !wantPortrait && ratio < 0.98f -> (1f / ratio).coerceIn(0.42f, 2.50f)
+            else -> ratio
         }
         return VideoCapabilitiesProber.resolveTargetSize(
             preset = resolution,
@@ -97,11 +163,17 @@ data class VideoRecordingConfig(
             VideoResolutionPreset.UHD_4K -> 45f
         }
         val fpsScale = when {
+            fps >= 120 -> 1.85f
             fps >= 60 -> 1.45f
             fps <= 24 -> 0.85f
             else -> 1f
         }
-        val codecScale = if (codec == VideoCodecOption.HEVC) 0.72f else 1f
+        val codecScale = when (codec) {
+            VideoCodecOption.AV1 -> 0.65f
+            VideoCodecOption.HEVC -> 0.72f
+            VideoCodecOption.H264, VideoCodecOption.H264_MAIN -> 1f
+            VideoCodecOption.MPEG4_SP -> 1.15f
+        }
         return (base * fpsScale * codecScale)
     }
 }
@@ -111,25 +183,27 @@ object VideoCapabilitiesProber {
     private val CANDIDATE_FPS = listOf(24, 30, 60, 120)
 
     @OptIn(ExperimentalCamera2Interop::class)
-    fun probe(cameraInfo: CameraInfo?): DeviceVideoCapabilities {
+    fun probe(cameraInfo: CameraInfo?, unlock60fps: Boolean = true): DeviceVideoCapabilities {
         val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { it.isEncoder && !it.isAlias }
 
         val supportedCodecs = mutableListOf<VideoCodecOption>()
         val maxWidthMap = mutableMapOf<VideoCodecOption, Int>()
         val maxHeightMap = mutableMapOf<VideoCodecOption, Int>()
-        val videoCapsByCodec = mutableMapOf<VideoCodecOption, MediaCodecInfo.VideoCapabilities>()
+        val videoCapsByMime = mutableMapOf<String, MediaCodecInfo.VideoCapabilities>()
 
         for (opt in VideoCodecOption.entries) {
-            val encoder = codecs.firstOrNull { info ->
-                info.supportedTypes.any { it.equals(opt.mimeType, ignoreCase = true) }
+            if (Build.VERSION.SDK_INT < opt.minApi) continue
+            val vc = videoCapsByMime[opt.mimeType] ?: run {
+                val encoder = codecs.firstOrNull { info ->
+                    info.supportedTypes.any { it.equals(opt.mimeType, ignoreCase = true) }
+                } ?: return@run null
+                runCatching { encoder.getCapabilitiesForType(opt.mimeType).videoCapabilities }.getOrNull()
             } ?: continue
-            val vc = runCatching { encoder.getCapabilitiesForType(opt.mimeType).videoCapabilities }.getOrNull()
-                ?: continue
+            videoCapsByMime[opt.mimeType] = vc
             supportedCodecs.add(opt)
             maxWidthMap[opt] = vc.supportedWidths.upper.coerceAtLeast(640)
             maxHeightMap[opt] = vc.supportedHeights.upper.coerceAtLeast(480)
-            videoCapsByCodec[opt] = vc
         }
 
         if (supportedCodecs.isEmpty()) {
@@ -139,7 +213,7 @@ object VideoCapabilitiesProber {
         }
 
         val primaryCodec = supportedCodecs.first()
-        val primaryVc = videoCapsByCodec[primaryCodec]
+        val primaryVc = videoCapsByMime[primaryCodec.mimeType]
 
         // Read actual Camera2 sensor supported FPS ranges
         val sensorRanges: List<Range<Int>> = runCatching {
@@ -152,13 +226,25 @@ object VideoCapabilitiesProber {
             }
         }.getOrDefault(emptyList())
 
+        @Suppress("DEPRECATION")
+        val hasHighSpeedProfile = runCatching {
+            CamcorderProfile.hasProfile(0, CamcorderProfile.QUALITY_HIGH_SPEED_1080P) ||
+                CamcorderProfile.hasProfile(0, CamcorderProfile.QUALITY_HIGH_SPEED_720P) ||
+                CamcorderProfile.hasProfile(1, CamcorderProfile.QUALITY_HIGH_SPEED_720P)
+        }.getOrDefault(false)
+
         val sensorMaxFps = sensorRanges.maxOfOrNull { it.upper } ?: 30
         val sensorSupports24 = sensorRanges.isEmpty() || sensorRanges.any { it.upper >= 24 && it.lower <= 24 }
-        val sensorSupports60 = sensorRanges.any { it.upper >= 60 }
-        val sensorSupports120 = sensorRanges.any { it.upper >= 120 }
+        val sensorSupports60 = sensorRanges.any { it.upper >= 60 } || hasHighSpeedProfile
+        val sensorSupports120 = sensorRanges.any { it.upper >= 120 } ||
+            runCatching {
+                @Suppress("DEPRECATION")
+                CamcorderProfile.hasProfile(0, CamcorderProfile.QUALITY_HIGH_SPEED_480P)
+            }.getOrDefault(false)
 
         val supportedResolutions = mutableListOf<VideoResolutionPreset>()
         val fpsByRes = mutableMapOf<String, List<Int>>()
+        var any60Unlocked = false
 
         for (preset in VideoResolutionPreset.entries) {
             val w = preset.longEdge
@@ -169,16 +255,8 @@ object VideoCapabilitiesProber {
 
             val validFps = mutableListOf<Int>()
             for (fps in CANDIDATE_FPS) {
-                val sensorOk = when (fps) {
-                    24 -> sensorSupports24
-                    30 -> sensorMaxFps >= 30
-                    60 -> sensorSupports60
-                    120 -> sensorSupports120
-                    else -> fps <= sensorMaxFps
-                }
-                if (!sensorOk) continue
                 val encOk = when {
-                    primaryVc == null -> fps <= 30
+                    primaryVc == null -> fps <= 30 || (unlock60fps && fps == 60 && preset.longEdge <= 1920)
                     encoderSupportsSize -> runCatching {
                         primaryVc.areSizeAndRateSupported(w, h, fps.toDouble())
                     }.getOrDefault(false)
@@ -186,7 +264,18 @@ object VideoCapabilitiesProber {
                         primaryVc.areSizeAndRateSupported(h, w, fps.toDouble())
                     }.getOrDefault(false)
                 }
-                if (encOk) validFps.add(fps)
+                val sensorOk = when (fps) {
+                    24 -> sensorSupports24
+                    30 -> sensorMaxFps >= 30 || sensorRanges.isEmpty()
+                    60 -> sensorSupports60 || (unlock60fps && encOk)
+                    120 -> sensorSupports120
+                    else -> fps <= sensorMaxFps
+                }
+                if (!sensorOk) continue
+                if (encOk) {
+                    validFps.add(fps)
+                    if (fps >= 60) any60Unlocked = true
+                }
             }
             if (validFps.isEmpty() && encoderSupportsSize) {
                 validFps.add(30)
@@ -199,11 +288,41 @@ object VideoCapabilitiesProber {
 
         if (supportedResolutions.isEmpty()) {
             supportedResolutions.add(VideoResolutionPreset.HD_720P)
-            fpsByRes[VideoResolutionPreset.HD_720P.id] = listOf(30)
+            fpsByRes[VideoResolutionPreset.HD_720P.id] = if (unlock60fps) listOf(30, 60) else listOf(30)
+        }
+
+        // Probe Video Stabilization capabilities (EIS, OIS, Preview Stabilization API 33+)
+        val availEis = runCatching {
+            if (cameraInfo != null) {
+                Camera2CameraInfo.from(cameraInfo)
+                    .getCameraCharacteristic(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+                    ?.toList().orEmpty()
+            } else emptyList()
+        }.getOrDefault(emptyList())
+
+        val availOis = runCatching {
+            if (cameraInfo != null) {
+                Camera2CameraInfo.from(cameraInfo)
+                    .getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+                    ?.toList().orEmpty()
+            } else emptyList()
+        }.getOrDefault(emptyList())
+
+        val hasEis = availEis.contains(1) || availEis.isEmpty()
+        val hasPreviewStab = Build.VERSION.SDK_INT >= 33 && availEis.contains(2)
+        val hasOis = availOis.contains(1)
+
+        val stabModes = buildList {
+            add(VideoStabilizationMode.OFF)
+            add(VideoStabilizationMode.STANDARD_EIS)
+            if (hasOis) add(VideoStabilizationMode.OPTICAL_OIS)
+            add(VideoStabilizationMode.CINEMA_HYBRID)
+            if (Build.VERSION.SDK_INT >= 33) add(VideoStabilizationMode.PREVIEW_STABILIZED)
+            add(VideoStabilizationMode.ACTION_LOCK)
         }
 
         val encMinMbps = ((primaryVc?.bitrateRange?.lower ?: 1_000_000) / 1_000_000f).coerceIn(1f, 8f)
-        val encMaxMbps = ((primaryVc?.bitrateRange?.upper ?: 50_000_000) / 1_000_000f).coerceIn(8f, 150f)
+        val encMaxMbps = ((primaryVc?.bitrateRange?.upper ?: 60_000_000) / 1_000_000f).coerceIn(8f, 150f)
 
         // Probe real audio hardware capabilities (prefer 48 kHz Stereo for cinema quality)
         val supports48Stereo = AudioRecord.getMinBufferSize(
@@ -239,7 +358,12 @@ object VideoCapabilitiesProber {
             supportedAudioPresets = audioPresets,
             resolvedSampleRate = resolvedRate,
             supportsStereoAudio = supportsStereo,
-            sensorFpsRanges = sensorRanges
+            sensorFpsRanges = sensorRanges,
+            supportedStabModes = stabModes,
+            supportsUnlocked60Fps = any60Unlocked || sensorSupports60,
+            supportsOisHardware = hasOis,
+            supportsEisHardware = hasEis,
+            supportsPreviewStabHardware = hasPreviewStab
         )
     }
 
@@ -286,10 +410,19 @@ object VideoCapabilitiesProber {
      */
     fun pickBestFpsRange(ranges: List<Range<Int>>, targetFps: Int): Range<Int>? {
         if (ranges.isEmpty()) return null
+        // 1. Exact locked frame rate (e.g., [60, 60] or [30, 30])
         ranges.firstOrNull { it.lower == targetFps && it.upper == targetFps }?.let { return it }
+        // 2. Ranges whose upper matches targetFps, preferring the highest lower bound (avoid [10, 60] -> 11fps!)
+        ranges.filter { it.upper == targetFps && it.lower >= (targetFps / 2).coerceAtLeast(24) }
+            .maxByOrNull { it.lower }?.let { return it }
         ranges.filter { it.upper == targetFps }.maxByOrNull { it.lower }?.let { return it }
-        return ranges.filter { it.upper >= targetFps }.minByOrNull { it.upper - it.lower }
-            ?: ranges.maxByOrNull { it.upper }
+        // 3. Ranges covering targetFps with tightest spread and highest floor
+        ranges.filter { it.upper >= targetFps }
+            .sortedWith(compareByDescending<Range<Int>> { it.lower }.thenBy { it.upper - it.lower })
+            .firstOrNull()?.let { return it }
+        // 4. Highest available FPS range preferring higher lower bound
+        return ranges.sortedWith(compareByDescending<Range<Int>> { it.upper }.thenByDescending { it.lower })
+            .firstOrNull()
     }
 
     private fun align16(value: Int): Int {

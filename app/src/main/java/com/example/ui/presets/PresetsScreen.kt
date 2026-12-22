@@ -43,6 +43,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -53,11 +54,14 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,17 +106,27 @@ import com.example.ui.AppTab
 import com.example.ui.MemoriesssViewModel
 import com.example.ui.components.ExpressiveGemShape
 import com.example.ui.components.ExpressiveMorphChip
+import com.example.ui.components.ExpressivePullToRefreshIndicator
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.MemoriesssThemeSpec
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private enum class SampleSubject(val label: String, val drawableRes: Int) {
     WOMAN("Woman", R.drawable.img_sample_woman),
     MAN("Man", R.drawable.img_sample_man),
     CHILD("Child", R.drawable.img_sample_child),
-    OBJECT("Object", R.drawable.img_sample_object)
+    OBJECT("Object", R.drawable.img_sample_object),
+    PLACES("Places", R.drawable.img_sample_places),
+    NATURE("Nature", R.drawable.img_sample_nature),
+    FAMILY("Family", R.drawable.img_sample_family),
+    ANIMALS("Animals", R.drawable.img_sample_animals),
+    ARCHITECTURE("Buildings", R.drawable.img_sample_architecture),
+    SHOPS("Shops", R.drawable.img_sample_shops)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PresetsScreen(
     viewModel: MemoriesssViewModel,
@@ -120,6 +134,7 @@ fun PresetsScreen(
 ) {
     val styleSpec = MemoriesssThemeSpec
     val colors = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
     val activeCameraFilter by viewModel.cameraFilterId.collectAsStateWithLifecycle()
     val customPresets by viewModel.customPresets.collectAsStateWithLifecycle()
 
@@ -131,6 +146,7 @@ fun PresetsScreen(
     var inspectedFilter by remember { mutableStateOf<Pair<FilmFilterSpec, PhotoAdjustments?>?>(null) }
     var presetToRename by remember { mutableStateOf<CustomPresetEntity?>(null) }
     var pendingLutExport by remember { mutableStateOf<Triple<LutExportFormat, FilmFilterSpec, PhotoAdjustments?>?>(null) }
+    var isRefreshing by remember { mutableStateOf(false) }
 
     val lutImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -320,7 +336,32 @@ fun PresetsScreen(
             }
         }
 
-        // Live Filtered Sample Grid
+        // Live Filtered Sample Grid with M3 Expressive Pull-to-Refresh
+        val pullRefreshState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            state = pullRefreshState,
+            onRefresh = {
+                if (!isRefreshing) {
+                    scope.launch {
+                        isRefreshing = true
+                        viewModel.reloadImportedLuts()
+                        delay(680L)
+                        isRefreshing = false
+                    }
+                }
+            },
+            indicator = {
+                ExpressivePullToRefreshIndicator(
+                    state = pullRefreshState,
+                    isRefreshing = isRefreshing,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            },
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 158.dp),
             contentPadding = PaddingValues(
@@ -386,9 +427,10 @@ fun PresetsScreen(
                         colors = CardDefaults.cardColors(containerColor = colors.surface),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateItem()
                             .border(
                                 width = if (isActive) 2.dp else styleSpec.cardBorderWidth,
-                                color = colors.primary.copy(alpha = if (isActive) 1f else 0.45f),
+                                color = if (isActive) colors.primary else colors.outlineVariant,
                                 shape = RoundedCornerShape(styleSpec.cardCorner * 0.8f)
                             )
                     ) {
@@ -521,6 +563,7 @@ fun PresetsScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateItem()
                         .border(
                             width = if (isActive) 2.dp else styleSpec.cardBorderWidth,
                             color = if (isActive) colors.primary else colors.outlineVariant,
@@ -609,7 +652,7 @@ fun PresetsScreen(
                                         append(spec.category.label)
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isActive) colors.onPrimaryContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant,
+                                    color = if (isActive) colors.onPrimaryContainer else colors.onSurfaceVariant,
                                     maxLines = 1
                                 )
                             }
@@ -641,6 +684,7 @@ fun PresetsScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -827,7 +871,7 @@ private fun FilterDetailsAndLutDialog(
                     Surface(
                         onClick = { showOriginal = !showOriginal },
                         shape = CircleShape,
-                        color = colors.inverseSurface.copy(alpha = 0.88f),
+                        color = colors.inverseSurface,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(10.dp)
